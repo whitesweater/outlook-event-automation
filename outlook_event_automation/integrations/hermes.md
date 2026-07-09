@@ -651,6 +651,40 @@ HERMES_HOME=/opt/hermes-agent/home \
   /opt/hermes-agent/app/venv/bin/hermes cron tick
 ```
 
+### 每小时健康检查
+
+生产环境可以用 Hermes Cron 做轻量 watchdog。推荐 no-agent 脚本模式：脚本检查
+`outlook-event-agent.service`、`outlook-event-agent-api.service` 和本项目 `/health`
+结果；服务正常时 stdout 为空，Hermes 静默 tick；只有异常时才把 Markdown 报告投递到
+QQ 或其他稳定渠道。
+
+推荐脚本位置：
+
+```bash
+/opt/hermes-agent/home/scripts/hourly-outlook-health.sh
+```
+
+创建或更新 cron：
+
+```bash
+HERMES_HOME=/opt/hermes-agent/home \
+  /opt/hermes-agent/app/venv/bin/hermes cron create \
+  --name hourly-outlook-health \
+  --deliver 'qqbot:<chat_id>' \
+  --script hourly-outlook-health.sh \
+  --no-agent \
+  '0 * * * *'
+```
+
+验证健康时是否静默：
+
+```bash
+sudo -u ubuntu /opt/hermes-agent/home/scripts/hourly-outlook-health.sh | wc -c
+```
+
+输出 `0` 表示当前健康，定时任务不会推送；如果有异常，脚本会输出
+“邮件日历服务健康检查异常”并附上原始健康报告。
+
 ## 9. 维护原则
 
 - 密钥只放 `.env`，不要写进 Git、README、Hermes skill 或脚本。
@@ -658,4 +692,4 @@ HERMES_HOME=/opt/hermes-agent/home \
 - 本项目 HTTP API 默认只读。只有确实要让 Hermes 管理日程时才开启 `allow_write_actions=true`，并保留 `confirmed: true` 确认流程。
 - 交互式查询用 `/agenda`、`/agenda-range`、`/digest`、`/review`、`/health`；新增用户确认过的日程用 `/calendar-events`。
 - 本服务主动发送 webhook 的失败会写入 `data/notification_state.json` 并出现在 `health-report`；Hermes Cron 直接投递失败要看 `hermes cron list/status`。
-- 改动后至少验证：`python3 -m py_compile event_agent.py`、API `/health`、helper `agenda-range`、`create-event-json` dry run、Hermes skill 查询、Hermes Cron 日报投递。
+- 改动后至少验证：`python3 -m py_compile event_agent.py`、API `/health`、helper `agenda-range`、`create-event-json` dry run、Hermes skill 查询、Hermes Cron 日报投递、`hourly-outlook-health` 静默健康 tick。
