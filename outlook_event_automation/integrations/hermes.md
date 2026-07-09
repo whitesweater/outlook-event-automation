@@ -693,3 +693,72 @@ sudo -u ubuntu /opt/hermes-agent/home/scripts/hourly-outlook-health.sh | wc -c
 - 交互式查询用 `/agenda`、`/agenda-range`、`/digest`、`/review`、`/health`；新增用户确认过的日程用 `/calendar-events`。
 - 本服务主动发送 webhook 的失败会写入 `data/notification_state.json` 并出现在 `health-report`；Hermes Cron 直接投递失败要看 `hermes cron list/status`。
 - 改动后至少验证：`python3 -m py_compile event_agent.py`、API `/health`、helper `agenda-range`、`create-event-json` dry run、Hermes skill 查询、Hermes Cron 日报投递、`hourly-outlook-health` 静默健康 tick。
+
+## 10. Hermes 升级记录与验证
+
+优先使用 Hermes 自己的更新命令，不手动拉源码覆盖：
+
+```bash
+cd /opt/hermes-agent/app
+HERMES_HOME=/opt/hermes-agent/home \
+  /opt/hermes-agent/app/venv/bin/hermes update --backup --yes --branch main
+```
+
+升级后重启 gateway 和 dashboard：
+
+```bash
+sudo systemctl restart hermes-agent.service hermes-dashboard.service
+systemctl is-active hermes-agent.service hermes-dashboard.service
+```
+
+如果更新后 gateway 提示已有旧进程，例如 `Gateway already running (PID ...)`，先用 Hermes 自己的 gateway stop 清理旧进程，再启动 systemd：
+
+```bash
+sudo systemctl stop hermes-agent.service
+HERMES_HOME=/opt/hermes-agent/home \
+  /opt/hermes-agent/app/venv/bin/hermes gateway stop
+sudo systemctl reset-failed hermes-agent.service
+sudo systemctl start hermes-agent.service
+```
+
+升级后至少做这些验证：
+
+```bash
+HERMES_HOME=/opt/hermes-agent/home /opt/hermes-agent/app/venv/bin/hermes --version
+HERMES_HOME=/opt/hermes-agent/home /opt/hermes-agent/app/venv/bin/hermes send --list
+HERMES_HOME=/opt/hermes-agent/home /opt/hermes-agent/app/venv/bin/hermes cron list
+sudo -u ubuntu /opt/hermes-agent/home/scripts/hourly-outlook-health.sh | wc -c
+```
+
+模型连通性：
+
+```bash
+cd /opt/hermes-agent
+set -a; . /opt/hermes-agent/home/.env; set +a
+HERMES_HOME=/opt/hermes-agent/home \
+  /opt/hermes-agent/app/venv/bin/hermes chat -Q \
+  --provider sg8317 -m gpt-5.5 -q "只回复 PONG"
+```
+
+2026-07-09 从 `v0.17.0` 更新到 `v0.18.2` 时，Hermes upstream 的 QQ adapter 出现
+`QQAdapter.connect() got an unexpected keyword argument 'is_reconnect'`。这是 gateway 基类已开始传
+`is_reconnect`，但 QQ adapter 签名未同步导致。临时兼容补丁只改一行：
+
+```python
+async def connect(self, *, is_reconnect: bool = False) -> bool:
+```
+
+补丁位置：
+
+```bash
+/opt/hermes-agent/app/gateway/platforms/qqbot/adapter.py
+```
+
+备份文件命名形如：
+
+```bash
+/opt/hermes-agent/app/gateway/platforms/qqbot/adapter.py.bak-is-reconnect-YYYYMMDDHHMMSS
+```
+
+后续 Hermes upstream 修复后，可以移除本地补丁；移除前必须确认 QQ target 能通过
+`hermes send --list` 出现，并能实际投递日报和健康检查。
