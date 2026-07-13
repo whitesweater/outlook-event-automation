@@ -146,6 +146,7 @@ Treat `outlook_event_automation/integrations/hermes.md` as canonical. In particu
 - use the named provider and environment-backed keys documented there;
 - inspect `hermes cron list/status` for direct Cron delivery failures;
 - validate helper `health`, `agenda`, `agenda-range`, and dry-run calendar actions in scope;
+- after changing a Hermes skill, rotate each affected messaging conversation with `/new` or the supported targeted session-reset flow, then run a real dry-run in that fresh platform session; restarting the gateway preserves its platform session history, and a separate CLI session does not prove that Weixin/QQ loaded the new skill;
 - use Hermes' supported update command and backup mechanism for an approved Hermes upgrade;
 - re-check gateway/dashboard units, targets, Cron, helper, model connectivity, and IM delivery after an upgrade.
 

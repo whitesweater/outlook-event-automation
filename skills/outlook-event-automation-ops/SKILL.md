@@ -45,6 +45,8 @@ Run only the layers in scope, in this order:
 4. **Hermes:** helper health/agenda queries, Cron status and delivery error, then model/IM checks only when requested.
 5. **Write path:** dry run first; perform a real mailbox/calendar action only with explicit authorization and appropriate credentials.
 
+After deploying a Hermes skill change, do not treat a service restart or a new CLI chat as proof that an existing messaging conversation loaded it. Gateway sessions are persisted across restarts. Rotate each affected platform-bound conversation with `/new` (or the supported targeted session-reset flow), then run the dry-run check in that fresh platform session. Leave the user's final platform session empty after verification when practical.
+
 Do not claim “latest” from a local tracking ref alone. Do not claim “healthy” only because a process is active; include API and recent-run evidence or state the gap.
 
 ## Keep documentation aligned
