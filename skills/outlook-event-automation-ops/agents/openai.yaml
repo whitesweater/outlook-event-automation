@@ -1,0 +1,4 @@
+interface:
+  display_name: "Outlook Event Automation Ops"
+  short_description: "Audit and maintain Outlook event automation"
+  default_prompt: "Use $outlook-event-automation-ops to deploy, audit, maintain, or update this mail-to-calendar service safely."

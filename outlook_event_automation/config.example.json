@@ -100,6 +100,8 @@
     "hermes_webhook_url_env": "HERMES_WEBHOOK_URL",
     "hermes_webhook_secret_env": "HERMES_WEBHOOK_SECRET",
     "webhook_timeout_seconds": 30,
+    "webhook_max_attempts": 3,
+    "webhook_retry_seconds": 2,
     "new_event_alerts": true,
     "new_event_alert_statuses": [
       "created",
@@ -108,7 +110,8 @@
     "daily_digest_hours": 24,
     "daily_digest_limit": 20,
     "fault_cooldown_minutes": 30,
-    "health_max_last_run_age_minutes": 120
+    "health_max_last_run_age_minutes": 120,
+    "health_max_notification_failure_age_minutes": 120
   },
   "api": {
     "host": "127.0.0.1",

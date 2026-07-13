@@ -399,13 +399,7 @@ def auth_microsoft_web(config: dict[str, Any]) -> None:
         server.handle_request()
     if not result:
         raise AgentError("Microsoft OAuth timed out waiting for the browser callback.")
-    if result.get("state") != state:
-        print("Warning: Microsoft OAuth state mismatch; continuing for local one-shot setup.")
-    if "error" in result:
-        raise AgentError(f"Microsoft OAuth error:\n{format_oauth_error(result)}")
-    code = result.get("code")
-    if not code:
-        raise AgentError("Microsoft OAuth did not return an authorization code.")
+    code = validate_microsoft_oauth_callback(result, state)
     token = form_post_json(
         token_url,
         {
@@ -420,6 +414,19 @@ def auth_microsoft_web(config: dict[str, Any]) -> None:
     token["auth_mode"] = "auth_code"
     store_token(microsoft_token_path(config), token)
     print(f"Stored Microsoft delegated token: {microsoft_token_path(config)}")
+
+
+def validate_microsoft_oauth_callback(result: dict[str, str], expected_state: str) -> str:
+    """Validate the one-shot OAuth callback before exchanging its code."""
+    incoming_state = str(result.get("state") or "")
+    if not incoming_state or not hmac.compare_digest(incoming_state, expected_state):
+        raise AgentError("Microsoft OAuth state mismatch; refusing the callback.")
+    if "error" in result:
+        raise AgentError(f"Microsoft OAuth error:\n{format_oauth_error(result)}")
+    code = str(result.get("code") or "").strip()
+    if not code:
+        raise AgentError("Microsoft OAuth did not return an authorization code.")
+    return code
 
 
 def refresh_microsoft_token(config: dict[str, Any]) -> str:
@@ -893,9 +900,14 @@ def event_extraction_system_prompt() -> str:
         "Translate English event titles into concise natural Chinese while preserving "
         "proper nouns, organization names, room names, and official program names when "
         "translation would be lossy. The title should be short and calendar-friendly in "
-        "Chinese. The description should be a concise Chinese summary; do not copy the "
-        "entire original email there because the system attaches the original email "
-        "separately. If the email is not an event invitation, seminar, workshop, "
+        "Chinese. For events, the description must use one to three concise Chinese "
+        "sentences to explain what the activity is, including its topic or purpose and, "
+        "when stated, the host, speaker, or intended audience. For non-event emails, the "
+        "description must instead summarize the useful information, required action, "
+        "deadline, or decision in one to three concise Chinese sentences. Do not merely "
+        "repeat the title and do not copy the entire original email because the system "
+        "attaches it separately. "
+        "If the email is not an event invitation, seminar, workshop, "
         "deadline, or activity, set is_event=false. Use ISO 8601 datetime strings. If a "
         "date or time is ambiguous, set requires_review=true and explain the ambiguity "
         "in Chinese. Do not invent missing locations, organizers, or times."
@@ -1117,27 +1129,124 @@ def normalize_event(
     normalized["source_web_link"] = message.web_link
     normalized["source_body_text"] = message.body_text
     normalized["dedupe_key"] = event_dedupe_key(normalized)
-    if is_cancellation_or_recall(message):
+    if is_event_cancellation(message):
+        normalized["is_event"] = True
         normalized["requires_review"] = True
-        normalized["reason"] = "原始邮件看起来是取消或撤回通知，不自动创建日历事件。"
+        normalized["suggested_action"] = "delete"
+        normalized["reason"] = "原始邮件看起来是活动取消通知，需要确认后删除已有日程。"
+    elif is_recall_notice(message):
+        normalized["is_event"] = True
+        normalized["requires_review"] = True
+        normalized["suggested_action"] = "none"
+        normalized["reason"] = "原始邮件看起来是邮件撤回通知，需要人工判断，不自动修改日程。"
+    elif is_calendar_change_notice(message):
+        normalized["is_event"] = True
+        normalized["requires_review"] = True
+        normalized["suggested_action"] = "update"
+        normalized["reason"] = "原始邮件看起来是活动变更通知，需要确认后修改已有日程。"
+    else:
+        normalized["suggested_action"] = "create" if normalized.get("is_event") else "none"
     if normalized.get("is_event"):
         normalized["requires_review"] = bool(normalized.get("requires_review")) or not event_has_required_times(normalized)
     return normalized
 
 
 def is_cancellation_or_recall(message: SourceMessage) -> bool:
-    text = f"{message.subject}\n{message.body_text[:1000]}".lower()
-    keywords = [
+    return is_event_cancellation(message) or is_recall_notice(message)
+
+
+def is_event_cancellation(message: SourceMessage) -> bool:
+    subject = message.subject.lower()
+    subject_keywords = [
+        "canceled:",
+        "cancelled:",
         "canceled event:",
         "cancelled event:",
         "event canceled",
         "event cancelled",
-        "recall:",
         "已取消",
         "取消通知",
-        "撤回",
     ]
-    return any(keyword in text for keyword in keywords)
+    if any(keyword in subject for keyword in subject_keywords):
+        return True
+
+    body = message.body_text[:1000].lower()
+    body_keywords = [
+        "event has been canceled",
+        "event has been cancelled",
+        "calendar event was canceled",
+        "calendar event was cancelled",
+        "calendar invitation was canceled",
+        "calendar invitation was cancelled",
+        "event cancellation notice",
+        "活动已取消",
+        "日程已取消",
+        "会议已取消",
+        "活动取消通知",
+        "日程取消通知",
+        "日历邀请已取消",
+    ]
+    if any(keyword in body for keyword in body_keywords):
+        return True
+    calendar_object = r"(?:calendar\s+(?:event|invitation)|event|invitation)"
+    cancellation = r"cancell?ed"
+    return bool(
+        re.search(rf"\b{calendar_object}\b.{{0,80}}\b{cancellation}\b", body, re.DOTALL)
+        or re.search(rf"\b{cancellation}\b.{{0,80}}\b{calendar_object}\b", body, re.DOTALL)
+    )
+
+
+def is_recall_notice(message: SourceMessage) -> bool:
+    text = f"{message.subject}\n{message.body_text[:1000]}".lower()
+    return "recall:" in text or "撤回" in text
+
+
+def is_calendar_change_notice(message: SourceMessage) -> bool:
+    subject = message.subject.lower()
+    subject_keywords = [
+        "updated:",
+        "updated event:",
+        "event updated",
+        "updated invitation:",
+        "rescheduled",
+        "change of time",
+        "change of venue",
+        "活动变更",
+        "日程变更",
+        "时间变更",
+        "地点变更",
+        "活动改期",
+        "日程更新",
+    ]
+    if any(keyword in subject for keyword in subject_keywords):
+        return True
+
+    body = message.body_text[:1000].lower()
+    body_keywords = [
+        "event has been updated",
+        "event has been rescheduled",
+        "calendar event was updated",
+        "calendar event was rescheduled",
+        "calendar invitation was updated",
+        "calendar invitation was rescheduled",
+        "event time has changed",
+        "event venue has changed",
+        "活动已变更",
+        "活动已改期",
+        "日程已变更",
+        "日程已更新",
+        "会议时间已变更",
+        "会议地点已变更",
+        "日历邀请已更新",
+    ]
+    if any(keyword in body for keyword in body_keywords):
+        return True
+    calendar_object = r"(?:calendar\s+(?:event|invitation)|event|invitation)"
+    change = r"(?:updated|rescheduled|time\s+(?:has\s+)?changed|venue\s+(?:has\s+)?changed)"
+    return bool(
+        re.search(rf"\b{calendar_object}\b.{{0,80}}\b{change}\b", body, re.DOTALL)
+        or re.search(rf"\b{change}\b.{{0,80}}\b{calendar_object}\b", body, re.DOTALL)
+    )
 
 
 def event_dedupe_key(event: dict[str, Any]) -> str:
@@ -1285,9 +1394,7 @@ def ensure_rfc3339(value: str, timezone: str) -> str:
 
 def calendar_payload_outlook(event: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
     timezone = event.get("timezone") or config.get("extraction", {}).get("default_timezone", "Asia/Shanghai")
-    windows_timezone = config.get("microsoft", {}).get("calendar_timezone") or WINDOWS_TIMEZONE_BY_IANA.get(
-        timezone, "UTC"
-    )
+    windows_timezone = outlook_windows_timezone(config, str(timezone))
     start = parse_datetime(event["start_time"], timezone)
     end = parse_datetime(event["end_time"], timezone)
     try:
@@ -1313,6 +1420,57 @@ def deterministic_uuid(value: str) -> str:
     return str(uuid.UUID(bytes=digest[:16]))
 
 
+def outlook_windows_timezone(config: dict[str, Any], timezone_name: str) -> str:
+    """Map an event IANA timezone without relabeling it as the configured default zone."""
+    mapped = WINDOWS_TIMEZONE_BY_IANA.get(timezone_name)
+    if mapped:
+        return mapped
+    default_timezone = str(
+        config.get("extraction", {}).get("default_timezone", "Asia/Shanghai")
+    ).strip()
+    configured = str(config.get("microsoft", {}).get("calendar_timezone") or "").strip()
+    if configured and timezone_name == default_timezone:
+        return configured
+    return "UTC"
+
+
+def require_microsoft_calendar_write_scope(config: dict[str, Any]) -> None:
+    ms = config.get("microsoft", {})
+    if ms.get("auth_mode") == "client_credentials":
+        return
+    scopes = {
+        str(scope).strip().rsplit("/", 1)[-1].lower()
+        for scope in ms.get("scopes", [])
+    }
+    if "calendars.readwrite" not in scopes:
+        raise AgentError(
+            "Microsoft config is missing Calendars.ReadWrite. Add the scope and rerun "
+            "auth-microsoft so the refreshed token can create, update, and delete events."
+        )
+
+
+def outlook_calendar_collection_url(config: dict[str, Any]) -> str:
+    ms = config.get("microsoft", {})
+    calendar_id = str(ms.get("calendar_id") or "").strip()
+    if ms.get("auth_mode") == "client_credentials":
+        user_id = str(ms.get("user_id") or os.environ.get("MICROSOFT_USER_ID") or "").strip()
+        if not user_id:
+            raise AgentError("Set microsoft.user_id or MICROSOFT_USER_ID for client_credentials mode.")
+        prefix = f"{MICROSOFT_GRAPH_BASE}/users/{urllib.parse.quote(user_id, safe='')}"
+    else:
+        prefix = f"{MICROSOFT_GRAPH_BASE}/me"
+    if calendar_id:
+        return f"{prefix}/calendars/{urllib.parse.quote(calendar_id, safe='')}/events"
+    return f"{prefix}/calendar/events"
+
+
+def outlook_calendar_event_url(config: dict[str, Any], event_id: str) -> str:
+    event_id = str(event_id or "").strip()
+    if not event_id:
+        raise AgentError("Outlook calendar mutation needs event_id.")
+    return f"{outlook_calendar_collection_url(config)}/{urllib.parse.quote(event_id, safe='')}"
+
+
 def write_google_event(event: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
     token = refresh_google_token(config)
     calendar_id = config.get("google", {}).get("calendar_id", "primary")
@@ -1324,15 +1482,123 @@ def write_google_event(event: dict[str, Any], config: dict[str, Any]) -> dict[st
 
 
 def write_outlook_event(event: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+    require_microsoft_calendar_write_scope(config)
     token = refresh_microsoft_token(config)
-    calendar_id = config.get("microsoft", {}).get("calendar_id", "").strip()
     payload = calendar_payload_outlook(event, config)
-    if calendar_id:
-        encoded_calendar = urllib.parse.quote(calendar_id, safe="")
-        url = f"{MICROSOFT_GRAPH_BASE}/me/calendars/{encoded_calendar}/events"
-    else:
-        url = f"{MICROSOFT_GRAPH_BASE}/me/calendar/events"
-    return http_json("POST", url, token=token, payload=payload)
+    return http_json("POST", outlook_calendar_collection_url(config), token=token, payload=payload)
+
+
+def outlook_event_update_payload(payload: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+    update: dict[str, Any] = {}
+    title = str(payload.get("title") or payload.get("summary") or "").strip()
+    if title:
+        update["subject"] = title
+
+    timezone_name = str(
+        payload.get("timezone")
+        or config.get("extraction", {}).get("default_timezone", "Asia/Shanghai")
+    ).strip()
+    windows_timezone = outlook_windows_timezone(config, timezone_name)
+    start_raw = str(payload.get("start_time") or payload.get("start") or "").strip()
+    end_raw = str(payload.get("end_time") or payload.get("end") or "").strip()
+    if bool(start_raw) != bool(end_raw):
+        raise AgentError("Calendar time changes must include both start_time and end_time.")
+    start = parse_datetime(start_raw, timezone_name) if start_raw else None
+    end = parse_datetime(end_raw, timezone_name) if end_raw else None
+    if start and end and end <= start:
+        raise AgentError("Calendar event end_time must be after start_time.")
+    if start:
+        try:
+            start = start.astimezone(ZoneInfo(timezone_name))
+        except ZoneInfoNotFoundError:
+            pass
+        update["start"] = {
+            "dateTime": start.strftime("%Y-%m-%dT%H:%M:%S"),
+            "timeZone": windows_timezone,
+        }
+    if end:
+        try:
+            end = end.astimezone(ZoneInfo(timezone_name))
+        except ZoneInfoNotFoundError:
+            pass
+        update["end"] = {
+            "dateTime": end.strftime("%Y-%m-%dT%H:%M:%S"),
+            "timeZone": windows_timezone,
+        }
+
+    if "location" in payload:
+        update["location"] = {"displayName": str(payload.get("location") or "").strip()}
+    if "reminder_minutes" in payload:
+        try:
+            reminder_minutes = int(payload["reminder_minutes"])
+        except (TypeError, ValueError) as exc:
+            raise AgentError("reminder_minutes must be an integer.") from exc
+        update["isReminderOn"] = reminder_minutes >= 0
+        update["reminderMinutesBeforeStart"] = max(0, reminder_minutes)
+    if not update:
+        raise AgentError(
+            "Calendar update needs at least one of title, start_time, end_time, location, "
+            "or reminder_minutes."
+        )
+    return update
+
+
+def update_outlook_calendar_event(
+    config: dict[str, Any],
+    payload: dict[str, Any],
+    *,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    event_id = str(payload.get("event_id") or "").strip()
+    if not event_id:
+        raise AgentError("Calendar update needs event_id from /agenda or /agenda-range.")
+    update = outlook_event_update_payload(payload, config)
+    result: dict[str, Any] = {
+        "ok": True,
+        "action": "dry_run" if dry_run else "updated",
+        "sink": "outlook",
+        "remote_event_id": event_id,
+        "changes": update,
+    }
+    if dry_run:
+        result["message"] = "Validated calendar update; no Outlook event was changed."
+        return result
+    require_microsoft_calendar_write_scope(config)
+    token = refresh_microsoft_token(config)
+    remote = http_json(
+        "PATCH",
+        outlook_calendar_event_url(config, event_id),
+        token=token,
+        payload=update,
+    )
+    result["remote_event_link"] = remote.get("webLink") or ""
+    result["tracked_event_updated"] = record_calendar_mutation(event_id, "updated", payload)
+    return result
+
+
+def delete_outlook_calendar_event(
+    config: dict[str, Any],
+    payload: dict[str, Any],
+    *,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    event_id = str(payload.get("event_id") or "").strip()
+    if not event_id:
+        raise AgentError("Calendar deletion needs event_id from /agenda or /agenda-range.")
+    result: dict[str, Any] = {
+        "ok": True,
+        "action": "dry_run" if dry_run else "deleted",
+        "sink": "outlook",
+        "remote_event_id": event_id,
+    }
+    if dry_run:
+        result["message"] = "Validated calendar deletion; no Outlook event was deleted."
+        return result
+    require_microsoft_calendar_write_scope(config)
+    token = refresh_microsoft_token(config)
+    http_json("DELETE", outlook_calendar_event_url(config, event_id), token=token)
+    result["tracked_event_updated"] = record_calendar_mutation(event_id, "deleted", {})
+    return result
 
 
 def outlook_calendar_view_url(config: dict[str, Any], query: str) -> str:
@@ -1367,7 +1633,7 @@ def fetch_outlook_calendar_view(
     params = {
         "startDateTime": start.isoformat(),
         "endDateTime": end.isoformat(),
-        "$select": "subject,start,end,location,organizer,webLink,isAllDay,showAs,categories",
+        "$select": "id,subject,start,end,location,organizer,webLink,isAllDay,showAs,categories",
         "$orderby": "start/dateTime",
         "$top": str(max(1, min(limit, 100))),
     }
@@ -1429,6 +1695,7 @@ def normalize_agenda_item(item: dict[str, Any], fallback_timezone: str) -> dict[
     end = graph_event_datetime(item.get("end") or {}, fallback_timezone)
     organizer = ((item.get("organizer") or {}).get("emailAddress") or {}).get("name") or ""
     return {
+        "event_id": item.get("id") or "",
         "title": item.get("subject") or "未命名日程",
         "time": format_agenda_time(item, fallback_timezone),
         "start_time": start.isoformat() if start else "",
@@ -1801,6 +2068,61 @@ def record_event(
     conn.commit()
 
 
+def record_calendar_mutation(
+    remote_event_id: str,
+    status: str,
+    changes: dict[str, Any],
+) -> bool:
+    conn = db()
+    try:
+        rows = conn.execute(
+            """
+            SELECT rowid, extraction_json
+            FROM processed_events
+            WHERE sink = 'outlook' AND remote_event_id = ?
+            """,
+            (remote_event_id,),
+        ).fetchall()
+        if not rows:
+            return False
+        for row in rows:
+            try:
+                event = json.loads(row["extraction_json"])
+            except (TypeError, json.JSONDecodeError):
+                event = {}
+            for key in (
+                "title",
+                "start_time",
+                "end_time",
+                "timezone",
+                "location",
+                "description",
+            ):
+                if key in changes:
+                    event[key] = changes[key]
+            event["last_calendar_action"] = status
+            event["last_calendar_action_at"] = utc_now().isoformat()
+            conn.execute(
+                """
+                UPDATE processed_events
+                SET status = ?, title = ?, start_time = ?, created_at = ?, extraction_json = ?
+                WHERE rowid = ?
+                """,
+                (
+                    status,
+                    event.get("title", ""),
+                    event.get("start_time", ""),
+                    utc_now().isoformat(),
+                    json.dumps(event, ensure_ascii=False),
+                    row["rowid"],
+                ),
+            )
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+
+
 def notification_config(config: dict[str, Any]) -> dict[str, Any]:
     return config.get("notifications", {}) or {}
 
@@ -1944,11 +2266,42 @@ def send_hermes_webhook(config: dict[str, Any], envelope: dict[str, Any]) -> tup
         "X-Webhook-Signature": signature,
         "X-Request-ID": request_id,
     }
-    return http_post_json_bytes(
-        url,
-        body=body,
-        headers=headers,
-        timeout=int(notify.get("webhook_timeout_seconds", 30)),
+    attempts = max(1, int(notify.get("webhook_max_attempts", 3)))
+    retry_seconds = max(0.0, float(notify.get("webhook_retry_seconds", 2)))
+    for attempt in range(1, attempts + 1):
+        try:
+            return http_post_json_bytes(
+                url,
+                body=body,
+                headers=headers,
+                timeout=int(notify.get("webhook_timeout_seconds", 30)),
+            )
+        except Exception as exc:
+            if attempt >= attempts or not is_retryable_notification_error(exc):
+                raise
+            print(
+                "Hermes webhook failed on attempt "
+                f"{attempt}/{attempts}; retrying in {retry_seconds:.1f}s: {exc}",
+                file=sys.stderr,
+            )
+            if retry_seconds:
+                time.sleep(retry_seconds)
+    raise AgentError("Hermes webhook failed without returning a result.")
+
+
+def is_retryable_notification_error(error: Exception) -> bool:
+    message = str(error).lower()
+    if isinstance(error, TimeoutError) or "timed out" in message:
+        return False
+    retryable_fragments = (
+        "network error",
+        "connection reset",
+        "temporarily unavailable",
+        "http 408",
+        "http 429",
+    )
+    return any(fragment in message for fragment in retryable_fragments) or bool(
+        re.search(r"\bhttp 5\d\d\b", message)
     )
 
 
@@ -2086,6 +2439,31 @@ def event_time_window(event: dict[str, Any]) -> str:
     return f"{start_label} 至 {end_label}"
 
 
+def notification_event_description(event: dict[str, Any], limit: int = 360) -> str:
+    value = str(event.get("description") or "").strip()
+    if value:
+        metadata_prefixes = (
+            "来源：",
+            "原始邮件 ID：",
+            "发件人：",
+            "原始邮件链接：",
+        )
+        meaningful_lines = [
+            line.strip()
+            for line in value.splitlines()
+            if line.strip() and not line.strip().startswith(metadata_prefixes)
+        ]
+        value = " ".join(meaningful_lines)
+    if not value:
+        value = str(event.get("source_body_text") or "").strip()
+    value = re.sub(r"\s+", " ", value).strip()
+    if not value:
+        return "邮件未提供更多活动说明，请查看来源邮件。"
+    if len(value) > limit:
+        value = value[: max(1, limit - 1)].rstrip() + "…"
+    return value
+
+
 def new_event_alert_payload(
     event: dict[str, Any],
     status: str,
@@ -2104,9 +2482,11 @@ def new_event_alert_payload(
             "end_time": event.get("end_time", ""),
             "timezone": event.get("timezone", ""),
             "location": event.get("location", ""),
+            "description": event.get("description", ""),
             "organizer": event.get("organizer", ""),
             "confidence": event.get("confidence", 0),
             "reason": event.get("reason", ""),
+            "suggested_action": event.get("suggested_action", "create"),
             "source": event.get("source", ""),
             "source_email_id": event.get("source_email_id", ""),
             "source_subject": event.get("source_subject", ""),
@@ -2123,10 +2503,19 @@ def build_new_event_alert(
     sink: str,
     remote_event_link: str = "",
 ) -> dict[str, Any]:
+    suggested_action = str(event.get("suggested_action") or "create")
     if status == "created":
         heading = "新活动已加入日历"
         event_type = "new_event"
         severity = "info"
+    elif suggested_action == "delete":
+        heading = "收到活动取消通知，需要确认是否删除日程"
+        event_type = "calendar_change_needs_review"
+        severity = "warning"
+    elif suggested_action == "update":
+        heading = "收到活动变更通知，需要确认如何修改日程"
+        event_type = "calendar_change_needs_review"
+        severity = "warning"
     else:
         heading = "发现疑似新活动，需要确认"
         event_type = "event_needs_review"
@@ -2136,11 +2525,13 @@ def build_new_event_alert(
     source_subject = str(event.get("source_subject") or event.get("title") or "未命名邮件")
     source_sender = str(event.get("source_sender") or "发件人未知")
     reason = str(event.get("reason") or "").strip()
+    description = notification_event_description(event)
     confidence = float(event.get("confidence") or 0)
     lines = [
         f"## {heading}",
         "",
         f"- 标题：{event.get('title') or '未命名事件'}",
+        f"- 活动说明：{description}",
         f"- 时间：`{event_time_window(event)}`",
         f"- 地点：{location}",
         f"- 处理状态：`{status}`",
@@ -2193,7 +2584,7 @@ def notify_new_event(
 
 def query_processed_events(
     hours: int,
-    limit: int,
+    limit: int | None,
     status: str | None = None,
 ) -> list[dict[str, Any]]:
     since = utc_now() - timedelta(hours=hours)
@@ -2203,18 +2594,24 @@ def query_processed_events(
     if status:
         where += " AND status = ?"
         params.append(status)
-    params.append(limit)
-    rows = conn.execute(
-        f"""
-        SELECT source, source_email_id, status, sink, remote_event_id, title,
-               start_time, created_at, extraction_json
-        FROM processed_events
-        {where}
-        ORDER BY created_at DESC
-        LIMIT ?
-        """,
-        params,
-    ).fetchall()
+    limit_clause = ""
+    if limit is not None:
+        limit_clause = "LIMIT ?"
+        params.append(limit)
+    try:
+        rows = conn.execute(
+            f"""
+            SELECT source, source_email_id, status, sink, remote_event_id, title,
+                   start_time, created_at, extraction_json
+            FROM processed_events
+            {where}
+            ORDER BY created_at DESC
+            {limit_clause}
+            """,
+            params,
+        ).fetchall()
+    finally:
+        conn.close()
     events: list[dict[str, Any]] = []
     for row in rows:
         try:
@@ -2231,12 +2628,171 @@ def query_processed_events(
                 "title": row["title"] or extraction.get("title", ""),
                 "start_time": row["start_time"] or extraction.get("start_time", ""),
                 "location": extraction.get("location", ""),
+                "description": extraction.get("description", ""),
                 "reason": extraction.get("reason", ""),
+                "suggested_action": extraction.get("suggested_action", ""),
                 "source_subject": extraction.get("source_subject", ""),
+                "source_sender": extraction.get("source_sender", ""),
+                "source_received_at": extraction.get("source_received_at", ""),
                 "created_at": row["created_at"],
             }
         )
     return events
+
+
+def mail_digest_status_label(status: str) -> str:
+    return {
+        "created": "日程已创建",
+        "needs_review": "需要确认",
+        "ignored": "普通信息",
+        "updated": "日程已修改",
+        "deleted": "日程已删除",
+    }.get(status, status or "未分类")
+
+
+def mail_digest_received_time(value: str, timezone_name: str) -> str:
+    if not value:
+        return "时间未知"
+    try:
+        parsed = parse_datetime(value, timezone_name)
+        try:
+            parsed = parsed.astimezone(ZoneInfo(timezone_name))
+        except ZoneInfoNotFoundError:
+            pass
+        return parsed.strftime("%m-%d %H:%M")
+    except AgentError:
+        return value
+
+
+def mail_digest_scrub_text(value: Any, limit: int) -> str:
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    text = re.sub(r"https?://\S+", "[链接]", text)
+    text = re.sub(
+        r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}",
+        "Bearer [已脱敏凭据]",
+        text,
+    )
+    text = re.sub(
+        r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\b",
+        "[已脱敏 JWT]",
+        text,
+    )
+    text = re.sub(
+        r"\b(?:AKIA|ASIA|AIDA|AROA|AIPA|ANPA|ANVA|A3T)[A-Z0-9]{16}\b",
+        "[已脱敏 AWS Key]",
+        text,
+    )
+    credential_assignment = re.compile(
+        r"(?i)\b(password|passwd|pwd|secret|api[ _-]?key|access[ _-]?token|"
+        r"refresh[ _-]?token|client[ _-]?secret|authorization)\b"
+        r"\s*[:=]\s*(?:\"[^\"]+\"|'[^']+'|[^\s,;]+)"
+    )
+    text = credential_assignment.sub(lambda match: f"{match.group(1)}=[已脱敏凭据]", text)
+    text = re.sub(
+        r"(?<![A-Za-z0-9_+/=-])[A-Za-z0-9_+/=-]{32,}(?![A-Za-z0-9_+/=-])",
+        "[已脱敏标识]",
+        text,
+    )
+    text = re.sub(r"(?<!\d)\d{11,19}(?!\d)", "[已脱敏长数字]", text)
+    if len(text) > limit:
+        text = text[: max(1, limit - 1)].rstrip() + "…"
+    return text
+
+
+def mail_digest_summary(item: dict[str, Any], limit: int = 280) -> str:
+    raw_description = str(item.get("description") or "")
+    contains_source_trace = "原始邮件 ID：" in raw_description or raw_description.startswith("来源：")
+    if contains_source_trace and item.get("reason"):
+        summary = str(item["reason"]).strip()
+    else:
+        summary = notification_event_description(item, limit=limit)
+    if summary == "邮件未提供更多活动说明，请查看来源邮件。":
+        summary = str(item.get("reason") or "邮件未提供可用摘要。").strip()
+    return mail_digest_scrub_text(summary, limit)
+
+
+def mail_digest_resolved_time(
+    item: dict[str, Any],
+    timezone_name: str,
+) -> tuple[str, datetime | None]:
+    for key in ("source_received_at", "created_at"):
+        raw = str(item.get(key) or "").strip()
+        if not raw:
+            continue
+        try:
+            return raw, parse_datetime(raw, timezone_name).astimezone(UTC)
+        except AgentError:
+            continue
+    return "", None
+
+
+def mail_digest_in_window(item: dict[str, Any], cutoff: datetime, timezone_name: str) -> bool:
+    _, received = mail_digest_resolved_time(item, timezone_name)
+    return received is not None and received >= cutoff.astimezone(UTC)
+
+
+def build_mail_digest(config: dict[str, Any], hours: int, limit: int) -> dict[str, Any]:
+    records = query_processed_events(hours, None)
+    timezone_name = config.get("extraction", {}).get("default_timezone", "Asia/Shanghai")
+    cutoff = utc_now() - timedelta(hours=hours)
+    all_emails = [
+        item
+        for item in records
+        if item.get("source") in {"outlook", "gmail"}
+        and mail_digest_in_window(item, cutoff, timezone_name)
+    ]
+    emails = all_emails[:limit]
+    counts = Counter(str(item.get("status") or "unknown") for item in all_emails)
+    safe_items: list[dict[str, Any]] = []
+    lines = [
+        f"## 最近 {hours} 小时邮件简报",
+        "",
+        f"- 收到并处理：{len(all_emails)} 封",
+        f"- 日程已创建：{counts.get('created', 0)} 封",
+        f"- 需要确认：{counts.get('needs_review', 0)} 封",
+        f"- 其他信息邮件：{counts.get('ignored', 0)} 封",
+    ]
+    if len(all_emails) > len(emails):
+        lines.append(f"- 本次展示：最近 {len(emails)} 封")
+    if not emails:
+        lines.extend(["", "这段时间没有新处理的邮件。"])
+    else:
+        lines.extend(["", "### 邮件摘要"])
+        for item in emails:
+            status = str(item.get("status") or "unknown")
+            subject = mail_digest_scrub_text(
+                item.get("source_subject") or item.get("title") or "未命名邮件",
+                180,
+            )
+            sender = mail_digest_scrub_text(item.get("source_sender") or "发件人未知", 120)
+            received_at, _ = mail_digest_resolved_time(item, timezone_name)
+            received_label = mail_digest_received_time(received_at, timezone_name)
+            summary = mail_digest_summary(item)
+            label = mail_digest_status_label(status)
+            lines.append(f"- **[{label}] {subject}**｜`{received_label}`｜{sender}")
+            lines.append(f"  - 摘要：{summary}")
+            if status == "needs_review" and item.get("reason"):
+                lines.append(f"  - 待确认原因：{mail_digest_scrub_text(item['reason'], 280)}")
+            safe_items.append(
+                {
+                    "status": status,
+                    "category": label,
+                    "subject": subject,
+                    "sender": sender,
+                    "received_at": received_at,
+                    "summary": summary,
+                }
+            )
+    return {
+        "title": f"最近 {hours} 小时邮件简报",
+        "markdown": "\n".join(lines),
+        "payload": {
+            "hours": hours,
+            "counts": dict(counts),
+            "emails": safe_items,
+            "total_emails": len(all_emails),
+        },
+    }
 
 
 def build_daily_digest(config: dict[str, Any], hours: int, limit: int) -> dict[str, Any]:
@@ -2331,13 +2887,24 @@ def build_health_report(config: dict[str, Any], max_age_minutes: int) -> dict[st
         issues.append(f"最近一次运行有 {actions['extraction_failed']} 封邮件 AI 抽取失败。")
     notification_state = load_notification_state()
     notification_failures = notification_state.get("last_failure", {})
+    notification_failure_max_age = int(
+        notification_config(config).get(
+            "health_max_notification_failure_age_minutes",
+            max_age_minutes,
+        )
+    )
     if isinstance(notification_failures, dict):
         for event_type, failure in sorted(notification_failures.items()):
             if not isinstance(failure, dict):
                 continue
             failed_at = str(failure.get("at", "")).strip()
-            error = re.sub(r"\s+", " ", str(failure.get("error", ""))).strip()
-            detail = f"{failed_at}；{error[:180]}" if error else failed_at
+            if not notification_failure_is_current(
+                failed_at,
+                notification_failure_max_age,
+            ):
+                continue
+            error = mail_digest_scrub_text(failure.get("error", ""), 180)
+            detail = f"{failed_at}；{error}" if error else failed_at
             issues.append(f"通知 `{event_type}` 最近发送失败：{detail}")
     severity = "error" if issues else "ok"
     lines = [
@@ -2359,10 +2926,48 @@ def build_health_report(config: dict[str, Any], max_age_minutes: int) -> dict[st
         "payload": {
             "issues": issues,
             "actions": dict(actions),
-            "last_run": last_run,
-            "notification_state": notification_state,
+            "last_run": health_last_run_summary(last_run),
+            "notification_state": health_notification_state_summary(notification_state),
         },
     }
+
+
+def notification_failure_is_current(failed_at: str, max_age_minutes: int) -> bool:
+    """Treat malformed timestamps as active, while aging resolved-looking incidents."""
+    if max_age_minutes <= 0:
+        return True
+    try:
+        failure_time = parse_datetime(failed_at)
+    except AgentError:
+        return True
+    return utc_now() - failure_time <= timedelta(minutes=max_age_minutes)
+
+
+def health_last_run_summary(last_run: dict[str, Any]) -> dict[str, Any]:
+    """Return health evidence without embedding message or extraction content."""
+    results = last_run.get("results", []) if isinstance(last_run, dict) else []
+    safe_results = [item for item in results if isinstance(item, dict)]
+    actions = Counter(str(item.get("action", "unknown")) for item in safe_results)
+    return {
+        "ran_at": str(last_run.get("ran_at") or "") if isinstance(last_run, dict) else "",
+        "result_count": len(safe_results),
+        "actions": dict(actions),
+    }
+
+
+def health_notification_state_summary(state: dict[str, Any]) -> dict[str, Any]:
+    """Keep notification timestamps while excluding stored error details."""
+    summary: dict[str, Any] = {}
+    for key in ("last_sent", "last_success"):
+        value = state.get(key, {}) if isinstance(state, dict) else {}
+        summary[key] = dict(value) if isinstance(value, dict) else {}
+    failures = state.get("last_failure", {}) if isinstance(state, dict) else {}
+    summary["last_failure"] = {
+        str(event_type): {"at": str(failure.get("at") or "")}
+        for event_type, failure in failures.items()
+        if isinstance(failure, dict)
+    } if isinstance(failures, dict) else {}
+    return summary
 
 
 def health_report(args: argparse.Namespace, config: dict[str, Any]) -> None:
@@ -2475,7 +3080,7 @@ def json_response(handler: http.server.BaseHTTPRequestHandler, status: int, payl
 def check_api_auth(handler: http.server.BaseHTTPRequestHandler, config: dict[str, Any]) -> bool:
     expected = api_token(config)
     if not expected:
-        return True
+        return False
     auth = handler.headers.get("Authorization", "")
     header_token = handler.headers.get("X-Outlook-Agent-Token", "")
     bearer = auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else ""
@@ -2499,11 +3104,14 @@ def api_routes() -> dict[str, Any]:
             "GET /agenda?date=today&limit=50": "Outlook Calendar agenda for a day",
             "GET /agenda-range?date=today&days=7&limit=100": "Outlook Calendar agenda for a date range",
             "GET /digest?hours=24&limit=20": "Activity digest JSON and markdown",
+            "GET /mail-digest?hours=24&limit=20": "Recent email content brief, including non-event messages",
             "GET /events?status=created&hours=24&limit=20": "Processed events from SQLite",
             "GET /review?hours=24&limit=20": "needs_review events",
             "GET /last-run": "Last pipeline run result",
             "POST /scan?source=outlook&limit=20": "Run a dry scan; write=true requires api.allow_write_actions=true",
             "POST /calendar-events": "Create a confirmed manual Outlook Calendar event; requires api.allow_write_actions=true",
+            "PATCH /calendar-events": "Update a confirmed Outlook Calendar event by event_id; requires api.allow_write_actions=true",
+            "DELETE /calendar-events": "Delete a confirmed Outlook Calendar event by event_id; requires api.allow_write_actions=true",
         },
     }
 
@@ -2533,6 +3141,10 @@ def handle_api_get(path: str, query: dict[str, str], config: dict[str, Any]) -> 
         hours = query_int(query, "hours", default_hours, maximum=24 * 365)
         limit = query_int(query, "limit", default_limit, maximum=200)
         return 200, build_daily_digest(config, hours, limit)
+    if path == "/mail-digest":
+        hours = query_int(query, "hours", default_hours, maximum=24 * 365)
+        limit = query_int(query, "limit", default_limit, maximum=200)
+        return 200, build_mail_digest(config, hours, limit)
     if path == "/events":
         hours = query_int(query, "hours", default_hours, maximum=24 * 365)
         limit = query_int(query, "limit", default_limit, maximum=500)
@@ -2565,7 +3177,7 @@ def handle_api_post(
     api = api_config(config)
     if path == "/calendar-events":
         dry_run = query_bool(query, "dry_run", payload_bool(body.get("dry_run"), False))
-        if not dry_run and not bool(api.get("allow_write_actions", False)):
+        if not dry_run and not payload_bool(api.get("allow_write_actions"), False):
             return 403, {
                 "error": "write_not_allowed",
                 "message": "Set api.allow_write_actions=true before using POST /calendar-events.",
@@ -2583,7 +3195,7 @@ def handle_api_post(
     if path != "/scan":
         return 404, {"error": "not_found", "routes": api_routes()["routes"]}
     write = query_bool(query, "write", False)
-    if write and not bool(api.get("allow_write_actions", False)):
+    if write and not payload_bool(api.get("allow_write_actions"), False):
         return 403, {
             "error": "write_not_allowed",
             "message": "Set api.allow_write_actions=true before using POST /scan?write=true.",
@@ -2616,6 +3228,65 @@ def handle_api_post(
     }
 
 
+def calendar_mutation_allowed(
+    action: str,
+    query: dict[str, str],
+    config: dict[str, Any],
+    body: dict[str, Any],
+) -> tuple[bool, int, dict[str, Any], bool]:
+    dry_run = query_bool(query, "dry_run", payload_bool(body.get("dry_run"), False))
+    if not dry_run and not payload_bool(api_config(config).get("allow_write_actions"), False):
+        return False, 403, {
+            "error": "write_not_allowed",
+            "message": f"Set api.allow_write_actions=true before using {action} /calendar-events.",
+        }, dry_run
+    if not dry_run and not payload_bool(body.get("confirmed"), False):
+        return False, 400, {
+            "error": "confirmation_required",
+            "message": (
+                "Set confirmed=true after the user explicitly confirms the target Outlook "
+                f"event and the requested {action.lower()} action."
+            ),
+        }, dry_run
+    return True, 200, {}, dry_run
+
+
+def handle_api_patch(
+    path: str,
+    query: dict[str, str],
+    config: dict[str, Any],
+    body: dict[str, Any] | None = None,
+) -> tuple[int, Any]:
+    body = body or {}
+    if path != "/calendar-events":
+        return 404, {"error": "not_found", "routes": api_routes()["routes"]}
+    allowed, status, error, dry_run = calendar_mutation_allowed("PATCH", query, config, body)
+    if not allowed:
+        return status, error
+    try:
+        return 200, update_outlook_calendar_event(config, body, dry_run=dry_run)
+    except AgentError as exc:
+        return 400, {"error": "invalid_calendar_update", "message": str(exc)}
+
+
+def handle_api_delete(
+    path: str,
+    query: dict[str, str],
+    config: dict[str, Any],
+    body: dict[str, Any] | None = None,
+) -> tuple[int, Any]:
+    body = body or {}
+    if path != "/calendar-events":
+        return 404, {"error": "not_found", "routes": api_routes()["routes"]}
+    allowed, status, error, dry_run = calendar_mutation_allowed("DELETE", query, config, body)
+    if not allowed:
+        return status, error
+    try:
+        return 200, delete_outlook_calendar_event(config, body, dry_run=dry_run)
+    except AgentError as exc:
+        return 400, {"error": "invalid_calendar_deletion", "message": str(exc)}
+
+
 def api_server(args: argparse.Namespace, config: dict[str, Any]) -> None:
     api = api_config(config)
     host = args.host or api.get("host", "127.0.0.1")
@@ -2633,6 +3304,12 @@ def api_server(args: argparse.Namespace, config: dict[str, Any]) -> None:
         def do_POST(self) -> None:  # noqa: N802 - stdlib callback name
             self.handle_request("POST")
 
+        def do_PATCH(self) -> None:  # noqa: N802 - stdlib callback name
+            self.handle_request("PATCH")
+
+        def do_DELETE(self) -> None:  # noqa: N802 - stdlib callback name
+            self.handle_request("DELETE")
+
         def handle_request(self, method: str) -> None:
             try:
                 if not check_api_auth(self, config):
@@ -2643,7 +3320,12 @@ def api_server(args: argparse.Namespace, config: dict[str, Any]) -> None:
                     status, payload = handle_api_get(path, query, config)
                 else:
                     body = read_api_json_body(self)
-                    status, payload = handle_api_post(path, query, config, body)
+                    if method == "POST":
+                        status, payload = handle_api_post(path, query, config, body)
+                    elif method == "PATCH":
+                        status, payload = handle_api_patch(path, query, config, body)
+                    else:
+                        status, payload = handle_api_delete(path, query, config, body)
                 json_response(self, status, payload)
             except AgentError as exc:
                 json_response(self, 400, {"error": "bad_request", "message": str(exc)})
@@ -2657,7 +3339,7 @@ def api_server(args: argparse.Namespace, config: dict[str, Any]) -> None:
     if token:
         print("API token authentication is enabled.")
     else:
-        print("API token authentication is disabled; loopback binding only.")
+        print("API token is missing; all API requests will be rejected.")
     http.server.ThreadingHTTPServer((host, port), Handler).serve_forever()
 
 

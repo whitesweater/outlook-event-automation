@@ -399,8 +399,9 @@ Run `omx setup` to install all components. Run `omx doctor` to verify installati
 <!-- OMX:AGENTS-INIT:MANUAL:START -->
 ## Local Notes
 - This repo contains a small production-oriented Outlook/Gmail mail-to-calendar service plus a static GitHub Pages site. Keep changes scoped and easy to audit.
+- For installation, deployment, upgrades, production health checks, or handoff, start with `AGENT_SETUP.md` or invoke the repository skill at `skills/outlook-event-automation-ops/`; do not improvise around the documented secret and rollback boundaries.
 - The runtime service lives in `outlook_event_automation/event_agent.py` and intentionally uses the Python standard library only. Do not add dependencies unless the user explicitly asks.
-- Never commit `.env`, `config.local.json`, OAuth token files, SQLite databases, `last_run` files, logs, or copied secrets from the SG server.
+- Never commit `.env`, `config.local.json`, OAuth token files, SQLite databases, `last_run` files, logs, or copied secrets from a production server.
 - Do not modify Hermes source code for this project. Hermes adaptation belongs in Hermes runtime configuration, home-level `skills/`, `scripts/`, and helper binaries, and in this repo's `outlook_event_automation/integrations/hermes.md`.
 - Prefer Chinese user-facing copy for extracted event titles, documentation, and IM-facing summaries, while preserving proper nouns, room numbers, links, and organization names.
 - Every behavior, API, deployment, or integration change must update the matching handoff documentation in the same change set: root `README.md`, `outlook_event_automation/README.md`, `outlook_event_automation/integrations/*.md`, and `docs/index.html` when the public project story changes.

@@ -22,11 +22,16 @@
   - Platform: `Web`
   - URI: `http://localhost:5000/getAToken`
 
+Redirect URI 只用于下面的 `auth_code + SSH tunnel` 分支。若选择 `device_code`，可以不创建 Web redirect，
+但必须按第 5 节开启 public client flow。
+
 创建后复制：
 
 - `Application (client) ID`
 
 ## 2. 创建 Client Secret
+
+此步骤只用于 `auth_code`。选择 `device_code` 时跳过本节，且不要为了设备码把 client secret 放进服务器。
 
 进入：
 
@@ -45,8 +50,12 @@
 添加：
 
 - `Mail.Read`
+- `Calendars.ReadWrite`
 - `offline_access`
 - `User.Read`
+
+如果服务只查询日历、不创建、修改或删除事件，可把 `Calendars.ReadWrite` 降为 `Calendars.Read`。本项目默认
+会把确认过的活动写入 Outlook Calendar，因此完整链路需要 `Calendars.ReadWrite`。
 
 不要添加 Application permissions。私人 Outlook delegated flow 不需要学校管理员同意。
 
@@ -69,6 +78,7 @@
   "scopes": [
     "offline_access",
     "Mail.Read",
+    "Calendars.ReadWrite",
     "User.Read"
   ]
 }
@@ -82,7 +92,12 @@ MICROSOFT_CLIENT_SECRET=NEW_CLIENT_SECRET_VALUE
 
 ## 5. 授权私人 Outlook
 
-如果使用本地回调授权，在本机开 SSH tunnel：
+授权有两个互斥分支，`auth_mode` 和命令必须匹配。
+
+### A. auth_code + SSH tunnel
+
+本页上面的配置示例使用 `auth_code`。它需要 Web redirect URI 和 `.env` 中的
+`MICROSOFT_CLIENT_SECRET`。在操作者电脑建立 SSH tunnel：
 
 ```bash
 ssh -L 5000:127.0.0.1:5000 your-server
@@ -96,6 +111,22 @@ sudo -u outlook-agent PYTHONUNBUFFERED=1 python3 event_agent.py --config config.
 ```
 
 打开命令输出的 Microsoft 登录链接，选择私人 Outlook / Microsoft 账号。
+
+### B. device_code
+
+设备码模式不使用 SSH callback，但必须先进入 Entra App Registration：
+
+`Authentication -> Advanced settings -> Allow public client flows -> Yes`
+
+然后把 `config.local.json` 中的 `auth_mode` 改为 `device_code`。此分支不需要 client secret，服务器执行：
+
+```bash
+cd /opt/outlook-event-agent
+sudo -u outlook-agent PYTHONUNBUFFERED=1 python3 event_agent.py --config config.local.json auth-microsoft
+```
+
+按终端显示的 device-code URL 和验证码在浏览器完成 consent。没有开启 `Allow public client flows` 时，不要
+把设备码授权失败误判成邮箱或密码错误。
 
 ## 6. 测试读取
 

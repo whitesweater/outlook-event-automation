@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Outlook / Gmail Event Agent | 水豚噜噜值班台</title>
-  <meta name="description" content="一个把 Outlook 和 Gmail 活动邮件通过短间隔在线扫描自动抽取为可信日历事件，并由 Hermes 负责查询与提醒的常驻主页。">
+  <meta name="description" content="一个把 Outlook 和 Gmail 活动邮件自动抽取为可信日历事件，并在每天 10:00 推送今日日程报告与过去 24 小时邮件简报的常驻主页。">
   <link rel="preload" href="assets/lulu-hero.png" as="image">
   <style>
     :root {
@@ -668,7 +668,7 @@
       <div>
         <span class="kicker">Gmail / Outlook -> AI -> Calendar</span>
         <h1><span class="accent">噜噜值班</span><br>活动邮件自动进日历</h1>
-        <p class="lede">读取活动邮件，抽取时间地点，只把足够确定的事件写入日历，并保留原文追溯。</p>
+        <p class="lede">读取活动邮件，抽取时间、地点与活动说明；每天 10:00 用一次推送分别汇报今日日程与过去 24 小时的邮件要点。</p>
         <div class="actions">
           <a class="button primary" href="https://github.com/whitesweater/outlook-event-automation">查看仓库</a>
           <a class="button" href="#developer">技术实现</a>
@@ -697,12 +697,12 @@
         <p>账号通知、普通提醒、汇总邮件会被过滤；像活动但不够稳的内容进入复核，不直接污染日历。</p>
       </article>
       <article class="workflow-card reveal">
-        <b>在线默认只看最新 1 封</b>
-        <p>常驻模式每轮处理最新 1 封邮件；离线补处理才批量回扫 20 / 50 封，避免把在线轮询做成大批量重扫。</p>
+        <b>每天 10:00，一次推送两份内容</b>
+        <p>第一部分是今日日程报告；第二部分是过去 24 小时邮件内容简报，两部分独立成章，不把普通邮件混进日历。</p>
       </article>
       <article class="workflow-card reveal">
         <b>可追溯写入</b>
-        <p>日历事件包含摘要、来源邮件、发件人、收信时间、链接和原始正文。</p>
+        <p>日历事件包含活动说明、来源邮件、发件人、收信时间、链接和原始正文；后续取消或变更会进入复核。</p>
       </article>
     </div>
 
@@ -712,22 +712,26 @@
       <div class="user-grid">
         <article class="tile wide reveal">
           <h3>活动邮件自动入日历</h3>
-          <p>讲座、工作坊、报名活动、培训、维护通知等邮件会被识别，提取标题、开始时间、结束时间、地点和说明。</p>
+          <p>讲座、工作坊、报名活动、培训、维护通知等邮件会被识别，提取标题、开始时间、结束时间、地点和活动说明；每条新事件微信 / IM 推送都会说明“这是什么活动”，不再只给一个标题。</p>
+        </article>
+        <article class="tile wide reveal">
+          <h3>每日双章节简报</h3>
+          <p>每天 10:00 的同一次定时推送包含两个独立章节：<strong>今日日程报告</strong>列出当天安排，<strong>过去 24 小时邮件内容简报</strong>也覆盖没有日程、但仍值得留意的普通邮件。</p>
         </article>
         <article class="tile image reveal">
           <img src="assets/lulu-reference.webp" alt="用户提供的水豚噜噜参考图，用于主页固定 IP 视觉方向。">
         </article>
         <article class="tile reveal">
           <h3>不确定就停住</h3>
-          <p>多活动混杂、时间冲突、缺少结束时间、取消或撤回通知，都会进入 <code>needs_review</code>。</p>
+          <p>多活动混杂、时间冲突、缺少结束时间，以及取消或变更通知，都会进入 <code>needs_review</code>；推送会提示应修改还是删除，不会直接动已有日程。</p>
         </article>
         <article class="tile reveal">
           <h3>标题默认中文化</h3>
           <p>标题、摘要、地点、复核原因尽量用中文写；英文项目名、机构名、房间名保留。</p>
         </article>
         <article class="tile reveal">
-          <h3>Hermes 能查能提醒</h3>
-          <p>自托管 Hermes 负责 <code>daily_digest</code>、<code>fault</code>、<code>health_report</code>，也负责 <code>new_event</code> / <code>event_needs_review</code> 的微信 / QQ 提醒、交互式查询和新增确认。</p>
+          <h3>Hermes 能查也能维护</h3>
+          <p>日程查询会返回 <code>event_id</code>。自托管 Hermes 可据此定位事件，并在用户明确确认后创建、修改或删除 Outlook 日程。</p>
         </article>
       </div>
     </section>
@@ -739,7 +743,7 @@
         <div class="steps">
           <article class="step reveal">
             <h3>读取消息</h3>
-            <p>Outlook 通过 Microsoft Graph 读取 <code>/me/messages</code> 或指定 mailbox；Gmail 通过 Gmail API 读取邮件正文。</p>
+            <p>Outlook 通过 Microsoft Graph 读取 <code>/me/messages</code> 或指定 mailbox；Gmail 通过 Gmail API 读取邮件正文。每日简报按过去 24 小时的收信窗口汇总，不依赖邮件是否能生成日程。</p>
           </article>
           <article class="step reveal">
             <h3>事实抽取后再决策</h3>
@@ -751,7 +755,7 @@
           </article>
           <article class="step reveal">
             <h3>写入与审计</h3>
-            <p>eligible 事件写入 Outlook 或 Google Calendar；SQLite 记录去重和处理状态。</p>
+            <p>eligible 事件写入 Outlook 或 Google Calendar；Outlook 查询返回 <code>event_id</code>，受控接口可在明确确认后执行创建、修改或删除，SQLite 记录去重和处理状态。</p>
           </article>
         </div>
 
@@ -765,10 +769,13 @@
 extraction.batch_size = <span class="number">20</span>
 calendar.include_source_email_body = true
 
-<span class="comment"># Hermes 查日程 / 确认后建日程</span>
+<span class="comment"># Hermes 查日程（返回 event_id）/ 确认后维护日程</span>
 GET  /agenda
 GET  /agenda-range
-POST /calendar-events  <span class="comment"># confirmed: true</span></code></pre>
+GET  /mail-digest  <span class="comment"># 过去 24 小时安全邮件摘要</span>
+POST   /calendar-events             <span class="comment"># confirmed: true</span>
+PATCH  /calendar-events             <span class="comment"># body: event_id + confirmed</span>
+DELETE /calendar-events             <span class="comment"># body: event_id + confirmed</span></code></pre>
         </div>
       </div>
     </section>
@@ -787,7 +794,7 @@ POST /calendar-events  <span class="comment"># confirmed: true</span></code></pr
         </article>
         <article class="status reveal">
           <b>needs_review</b>
-          <p>像活动但缺信息、多活动混杂、信息冲突或取消撤回，暂时只保留日志。</p>
+          <p>像活动但缺信息、多活动混杂、信息冲突，以及取消或变更通知，都先进入复核；提醒会给出修改 / 删除建议，等待用户确认。</p>
         </article>
         <article class="status reveal">
           <b>ignored</b>
@@ -802,11 +809,11 @@ POST /calendar-events  <span class="comment"># confirmed: true</span></code></pr
       <div class="operations">
         <article class="panel reveal">
           <h3>推送</h3>
-          <p>服务可以生成 <code>daily_digest</code>、<code>fault</code>、<code>health_report</code>，以及 <code>new_event</code> / <code>event_needs_review</code> 的微信 / QQ 提醒，通过 <code>HERMES_WEBHOOK_URL</code> 发到自托管 route；投递失败会进入健康报告，微信限流可在 Hermes 运行配置里重试或切 QQ fallback 排障。</p>
+          <p>每天 10:00 的定时消息由两个独立章节组成：<strong>今日日程报告</strong>汇总当天事件，<strong>过去 24 小时邮件内容简报</strong>补充普通但有信息价值的非事件邮件。邮件简报只列主题、发件人、分类和最小披露摘要，不包含原始正文或邮件 ID，并尽力遮盖常见凭据；自动脱敏不是绝对安全保证。服务仍会生成 <code>fault</code>、<code>health_report</code>，以及 <code>new_event</code> / <code>event_needs_review</code> / <code>calendar_change_needs_review</code> 提醒；消息通过 <code>HERMES_WEBHOOK_URL</code> 发到自托管 route。明确的连接错误或服务端错误会使用同一请求 ID 有限重试；结果未知的读取超时不会盲目重发，最终失败进入健康报告，并在告警窗口结束后停止重复打扰。</p>
         </article>
         <article class="panel reveal">
-          <h3>查询与创建</h3>
-          <p>Hermes 可读取 <code>/agenda</code>、<code>/agenda-range</code>、<code>/digest</code>、<code>/events</code> 和 <code>/health</code>；<code>new_event</code> / <code>event_needs_review</code> 支持交互式查询、确认新增，新增日程必须先确认标题、日期、时间、时区和日历目标。</p>
+          <h3>查询与日程维护</h3>
+          <p>Hermes 可读取 <code>/agenda</code>、<code>/agenda-range</code>、<code>/digest</code>、<code>/events</code> 和 <code>/health</code>；agenda 结果携带 <code>event_id</code>，用来准确定位已有 Outlook 日程。创建、<code>PATCH</code> 修改和 <code>DELETE</code> 删除都必须先由用户明确确认，避免仅凭邮件自动改动高信任日历。中文写入在 terminal 层使用标准 JSON Unicode 转义，既保留中文内容，也避免通过永久放行来绕过命令安全扫描。</p>
         </article>
       </div>
     </section>
@@ -814,9 +821,14 @@ POST /calendar-events  <span class="comment"># confirmed: true</span></code></pr
     <section class="section" id="deploy">
       <h2>部署到服务器</h2>
       <p>当前生产仍以短间隔在线扫描为主，事件驱动 Graph webhook 是下一阶段方向。生产环境不要提交 <code>.env</code>、<code>config.local.json</code>、SQLite 数据库或扫描日志。</p>
+      <p><strong>Agent 辅助安装 / 维护：</strong>根安装器会准备应用代码、systemd 服务和 Codex Skill；凭据、Microsoft / Google OAuth 与上线验证仍由 Agent 按 <code>AGENT_SETUP.md</code> 的安全边界完成。</p>
       <div class="code-panel reveal">
-        <div class="code-title">Quickstart</div>
-        <pre><code><span class="keyword">cd</span> outlook_event_automation
+        <div class="code-title">Agent-assisted install / Quickstart</div>
+        <pre><code><span class="comment"># 生产安装：VERIFIED_REF 必须是同一个已审核 tag 或 commit</span>
+<span class="keyword">curl</span> -fsSL https://raw.githubusercontent.com/whitesweater/outlook-event-automation/VERIFIED_REF/install.sh | <span class="keyword">sudo bash</span> -s -- --ref VERIFIED_REF
+
+<span class="comment"># 或从已审核的本地 checkout 手动配置</span>
+<span class="keyword">cd</span> outlook_event_automation
 <span class="keyword">cp</span> config.example.json config.local.json
 <span class="keyword">cp</span> .env.example .env
 
@@ -824,6 +836,10 @@ POST /calendar-events  <span class="comment"># confirmed: true</span></code></pr
 <span class="keyword">python3</span> event_agent.py --config config.local.json run \
   --source outlook --sink none --limit <span class="number">20</span> --force
 <span class="keyword">python3</span> event_agent.py --config config.local.json serve --write</code></pre>
+      </div>
+      <div class="actions reveal">
+        <a class="button primary" href="https://github.com/whitesweater/outlook-event-automation/blob/main/AGENT_SETUP.md">Agent 安装与运维</a>
+        <a class="button" href="https://github.com/whitesweater/outlook-event-automation/blob/main/DEVELOPMENT.md">开发与发布</a>
       </div>
     </section>
   </main>

@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Compile core service
+        run: python -m py_compile outlook_event_automation/event_agent.py
+      - name: Run unit tests
+        run: python -m unittest discover -s outlook_event_automation -p 'test*.py' -v
+      - name: Check shell syntax
+        run: |
+          bash -n install.sh
+          find outlook_event_automation -type f -name '*.sh' -print0 \
+            | xargs -0 -n1 bash -n
+      - name: Test installers without touching systemd
+        run: |
+          bash outlook_event_automation/tests/test_install_systemd.sh
+          bash outlook_event_automation/tests/test_root_install.sh

@@ -11,6 +11,8 @@ outlook_event_automation/data/*
 # Local Codex/session notes
 LOCAL_PROJECT_CONTEXT.md
 CODEX_SESSION_HISTORY.md
+.codex/
+.omx/
 
 # Python cache
 __pycache__/
