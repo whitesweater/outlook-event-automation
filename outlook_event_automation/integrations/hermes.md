@@ -402,11 +402,13 @@ Commands:
 - `/opt/hermes-agent/home/bin/outlook-mail-events events created 24 20` for created calendar events.
 - `/opt/hermes-agent/home/bin/outlook-mail-events health` for service health.
 - `/opt/hermes-agent/home/bin/outlook-mail-events last-run` for last scan details.
-- `cat event.json | /opt/hermes-agent/home/bin/outlook-mail-events create-event-json` to create a confirmed Outlook Calendar event.
-- `cat event.json | /opt/hermes-agent/home/bin/outlook-mail-events update-event-json` to update a confirmed Outlook Calendar event.
-- `cat event.json | /opt/hermes-agent/home/bin/outlook-mail-events delete-event-json` to delete a confirmed Outlook Calendar event.
+- `create-event-json` creates a confirmed Outlook Calendar event from standard input.
+- `update-event-json` updates a confirmed Outlook Calendar event from standard input.
+- `delete-event-json` deletes a confirmed Outlook Calendar event from standard input.
 
-For every create, update, or delete terminal call, serialize the payload as ASCII-only JSON before putting it in the shell command. Escape every non-ASCII character with standard JSON `\uXXXX` sequences (including surrogate pairs when needed), wrap the JSON in single quotes, and pipe it with `printf '%s\n'` to the helper. This is transport encoding only: the API JSON parser restores the original Chinese text. Never place raw non-ASCII user content in a Python or shell heredoc, never use base64 to hide the payload, and never ask the user to disable approvals or use `/approve always` for this workflow.
+For every create, update, or delete terminal call, serialize the payload as ASCII-only JSON before putting it in the shell command. Escape every non-ASCII character with standard JSON `\uXXXX` sequences (including surrogate pairs when needed), wrap the JSON in single quotes, and pipe it with `printf '%s\n'` to the helper. This is transport encoding only: the API JSON parser restores the original Chinese text.
+
+The complete terminal command for every create, update, or delete call MUST be byte-for-byte ASCII. Treat this as a hard precondition immediately before invoking the terminal. Check the entire command, including title, location, description, URL path/query, and full-width punctuation. If any raw non-ASCII character remains, do not invoke the terminal; regenerate the JSON with Unicode escapes and check again. Never place raw non-ASCII user content in a terminal write command. Use only the `printf` command shape shown below. Never switch to `cat event.json` or a Python or shell heredoc; never use base64 to hide the payload, and never ask the user to disable approvals or use `/approve always` for this workflow.
 
 ASCII-only write example:
 
@@ -420,41 +422,24 @@ For adding a calendar event:
 
 1. Resolve relative dates in `Asia/Shanghai` and state the exact date and time back to the user.
 2. Ask for confirmation unless the user's latest message already explicitly confirms the exact title, date, time, timezone, and Outlook Calendar target.
-3. After confirmation, call `create-event-json` with JSON like:
+3. After confirmation, call `create-event-json` with the complete ASCII-only command shape below. Replace values as needed, then re-check the complete command before invoking it:
 
-```json
-{
-  "confirmed": true,
-  "title": "字节跳动面试",
-  "start_time": "2026-06-25T11:00:00+08:00",
-  "end_time": "2026-06-25T12:00:00+08:00",
-  "timezone": "Asia/Shanghai",
-  "location": "",
-  "description": "通过 Hermes 手动添加。"
-}
+```bash
+printf '%s\n' '{"confirmed":true,"title":"\u5b57\u8282\u8df3\u52a8\u9762\u8bd5","start_time":"2026-06-25T11:00:00+08:00","end_time":"2026-06-25T12:00:00+08:00","timezone":"Asia/Shanghai","location":"Feishu video interview: https://meeting.example.com/room/123","description":"\u901a\u8fc7 Hermes \u624b\u52a8\u6dfb\u52a0\u3002"}' | /opt/hermes-agent/home/bin/outlook-mail-events create-event-json
 ```
 
 For changing an existing event, query its day with `agenda` or an appropriate range with `agenda-range`, match the target conservatively by `event_id`, and preserve unchanged fields. A direct and unambiguous instruction counts as confirmation; otherwise ask once. When moving an event, include both times:
 
-```json
-{
-  "confirmed": true,
-  "event_id": "OUTLOOK_EVENT_ID_FROM_AGENDA",
-  "start_time": "2026-07-13T19:30:00+08:00",
-  "end_time": "2026-07-13T20:30:00+08:00",
-  "timezone": "Asia/Shanghai"
-}
+```bash
+printf '%s\n' '{"confirmed":true,"event_id":"OUTLOOK_EVENT_ID_FROM_AGENDA","start_time":"2026-07-13T19:30:00+08:00","end_time":"2026-07-13T20:30:00+08:00","timezone":"Asia/Shanghai"}' | /opt/hermes-agent/home/bin/outlook-mail-events update-event-json
 ```
 
-Call `update-event-json` with that JSON. Supported changes are `title`, `start_time`, `end_time`, `timezone`, `location`, and `reminder_minutes`. The API intentionally leaves the existing Outlook event body untouched so Teams/online-meeting details are not accidentally overwritten.
+Supported changes are `title`, `start_time`, `end_time`, `timezone`, `location`, and `reminder_minutes`. The API intentionally leaves the existing Outlook event body untouched so Teams/online-meeting details are not accidentally overwritten.
 
-For deleting or canceling an existing event, identify it through `agenda`/`agenda-range`, require a direct and unambiguous delete/cancel instruction, then call `delete-event-json` with:
+For deleting or canceling an existing event, identify it through `agenda`/`agenda-range`, require a direct and unambiguous delete/cancel instruction, then call:
 
-```json
-{
-  "confirmed": true,
-  "event_id": "OUTLOOK_EVENT_ID_FROM_AGENDA"
-}
+```bash
+printf '%s\n' '{"confirmed":true,"event_id":"OUTLOOK_EVENT_ID_FROM_AGENDA"}' | /opt/hermes-agent/home/bin/outlook-mail-events delete-event-json
 ```
 
 For validation without writing, include `"dry_run": true`. Never create, update, or delete when the target, date, or time is ambiguous. Do not claim success until the helper returns `"ok": true` with action `created`, `updated`, or `deleted`.
@@ -466,27 +451,11 @@ For validation without writing, include `"dry_run": true`. Never create, update,
 sudo -u "$HERMES_USER" /opt/hermes-agent/home/bin/outlook-mail-events agenda today 50
 sudo -u "$HERMES_USER" /opt/hermes-agent/home/bin/outlook-mail-events agenda-range 7 today 100
 sudo -u "$HERMES_USER" /opt/hermes-agent/home/bin/outlook-mail-events health
-cat <<'JSON' | sudo -u "$HERMES_USER" /opt/hermes-agent/home/bin/outlook-mail-events create-event-json
-{
-  "dry_run": true,
-  "confirmed": true,
-  "title": "字节跳动面试",
-  "start_time": "2026-06-25T11:00:00+08:00",
-  "end_time": "2026-06-25T12:00:00+08:00",
-  "timezone": "Asia/Shanghai",
-  "description": "通过 Hermes 手动添加。"
-}
-JSON
+printf '%s\n' '{"dry_run":true,"confirmed":true,"title":"\u5b57\u8282\u8df3\u52a8\u9762\u8bd5","start_time":"2026-06-25T11:00:00+08:00","end_time":"2026-06-25T12:00:00+08:00","timezone":"Asia/Shanghai","description":"\u901a\u8fc7 Hermes \u624b\u52a8\u6dfb\u52a0\u3002"}' | \
+  sudo -u "$HERMES_USER" /opt/hermes-agent/home/bin/outlook-mail-events create-event-json
 
-cat <<'JSON' | sudo -u "$HERMES_USER" /opt/hermes-agent/home/bin/outlook-mail-events update-event-json
-{
-  "dry_run": true,
-  "event_id": "OUTLOOK_EVENT_ID_FROM_AGENDA",
-  "start_time": "2026-07-13T19:30:00+08:00",
-  "end_time": "2026-07-13T20:30:00+08:00",
-  "timezone": "Asia/Shanghai"
-}
-JSON
+printf '%s\n' '{"dry_run":true,"confirmed":true,"event_id":"OUTLOOK_EVENT_ID_FROM_AGENDA","start_time":"2026-07-13T19:30:00+08:00","end_time":"2026-07-13T20:30:00+08:00","timezone":"Asia/Shanghai"}' | \
+  sudo -u "$HERMES_USER" /opt/hermes-agent/home/bin/outlook-mail-events update-event-json
 
 printf '%s\n' '{"dry_run":true,"event_id":"OUTLOOK_EVENT_ID_FROM_AGENDA"}' | \
   sudo -u "$HERMES_USER" /opt/hermes-agent/home/bin/outlook-mail-events delete-event-json
@@ -714,8 +683,9 @@ Unicode 字符使用标准 JSON `\uXXXX`，再用单引号包裹并通过 `print
 printf '%s\n' '{"confirmed":true,"title":"\u5546\u6c64\u79d1\u6280\u9762\u8bd5","start_time":"2026-07-14T15:00:00+08:00","end_time":"2026-07-14T16:00:00+08:00","timezone":"Asia/Shanghai"}' | /opt/hermes-agent/home/bin/outlook-mail-events create-event-json
 ```
 
-不要改用 base64 隐藏 payload；它降低可审计性，还可能触发命令混淆规则。当前已弹出的命令若内容与
-用户刚确认的日程完全一致，可以只批准本次；长期修复仍应更新 skill 的命令构造。
+不要改用 base64 隐藏 payload；它降低可审计性，还可能触发命令混淆规则。已经含原始中文并弹出告警的
+命令不要批准，应让 Hermes 重新生成完整的 ASCII 命令。部署新 skill 后重启 `hermes-agent.service`，并用
+新会话验证，避免旧会话继续沿用此前加载的冲突示例。
 
 ### 日程有标题地点，但日期时间显示“待确认”
 

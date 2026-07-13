@@ -813,7 +813,7 @@ DELETE /calendar-events             <span class="comment"># body: event_id + con
         </article>
         <article class="panel reveal">
           <h3>查询与日程维护</h3>
-          <p>Hermes 可读取 <code>/agenda</code>、<code>/agenda-range</code>、<code>/digest</code>、<code>/events</code> 和 <code>/health</code>；agenda 结果携带 <code>event_id</code>，用来准确定位已有 Outlook 日程。创建、<code>PATCH</code> 修改和 <code>DELETE</code> 删除都必须先由用户明确确认，避免仅凭邮件自动改动高信任日历。中文写入在 terminal 层使用标准 JSON Unicode 转义，既保留中文内容，也避免通过永久放行来绕过命令安全扫描。</p>
+          <p>Hermes 可读取 <code>/agenda</code>、<code>/agenda-range</code>、<code>/digest</code>、<code>/events</code> 和 <code>/health</code>；agenda 结果携带 <code>event_id</code>，用来准确定位已有 Outlook 日程。创建、<code>PATCH</code> 修改和 <code>DELETE</code> 删除都必须先由用户明确确认，避免仅凭邮件自动改动高信任日历。中文写入在 terminal 层使用标准 JSON Unicode 转义，并在执行前检查整条命令逐字节均为 ASCII；这样既保留中文内容，也不需要通过永久放行来绕过命令安全扫描。</p>
         </article>
       </div>
     </section>

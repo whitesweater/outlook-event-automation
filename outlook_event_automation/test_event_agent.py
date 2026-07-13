@@ -142,6 +142,22 @@ class NotificationTests(unittest.TestCase):
 
 
 class HermesSkillSafetyTests(unittest.TestCase):
+    @staticmethod
+    def _fenced_code_blocks(markdown: str) -> list[str]:
+        blocks: list[str] = []
+        current: list[str] | None = None
+        for line in markdown.splitlines():
+            if line.startswith("```"):
+                if current is None:
+                    current = []
+                else:
+                    blocks.append("\n".join(current))
+                    current = None
+                continue
+            if current is not None:
+                current.append(line)
+        return blocks
+
     def test_ascii_only_calendar_write_round_trips_chinese_payload(self) -> None:
         payload = {
             "confirmed": True,
@@ -223,20 +239,68 @@ class HermesSkillSafetyTests(unittest.TestCase):
         self.assertIn("http://127.0.0.1:8791/calendar-events", args)
 
     def test_skill_forbids_raw_unicode_heredocs_and_permanent_approval(self) -> None:
-        skill = (
-            Path(__file__).parent
-            / "integrations"
-            / "hermes_templates"
-            / "outlook-mail-events.SKILL.md"
+        integrations = Path(__file__).parent / "integrations"
+        template = (
+            integrations / "hermes_templates" / "outlook-mail-events.SKILL.md"
         ).read_text(encoding="utf-8")
+        guide = (integrations / "hermes.md").read_text(encoding="utf-8")
+        embedded_start = guide.index("````markdown\n") + len("````markdown\n")
+        embedded_end = guide.index("\n````", embedded_start)
+        embedded = guide[embedded_start:embedded_end]
 
-        self.assertIn("ASCII-only JSON", skill)
-        self.assertIn("\\uXXXX", skill)
-        self.assertIn("printf '%s\\n'", skill)
-        self.assertIn("Never place raw non-ASCII user content", skill)
-        self.assertIn("never use base64", skill)
-        self.assertIn("never ask the user", skill)
-        self.assertIn("/approve always", skill)
+        for source_name, skill in (("template", template), ("embedded", embedded)):
+            with self.subTest(source=source_name):
+                self.assertIn("ASCII-only JSON", skill)
+                self.assertIn("\\uXXXX", skill)
+                self.assertIn("printf '%s\\n'", skill)
+                self.assertIn("Never place raw non-ASCII user content", skill)
+                self.assertIn("never use base64", skill)
+                self.assertIn("never ask the user", skill)
+                self.assertIn("/approve always", skill)
+
+    def test_every_skill_write_example_is_byte_for_byte_ascii(self) -> None:
+        integrations = Path(__file__).parent / "integrations"
+        template = (
+            integrations / "hermes_templates" / "outlook-mail-events.SKILL.md"
+        ).read_text(encoding="utf-8")
+        guide = (integrations / "hermes.md").read_text(encoding="utf-8")
+        outer_start = guide.index("````markdown\n")
+        embedded_start = outer_start + len("````markdown\n")
+        embedded_end = guide.index("\n````", embedded_start)
+        embedded = guide[embedded_start:embedded_end]
+        operator_guide = guide[:outer_start] + guide[embedded_end + len("\n````") :]
+
+        policy = (
+            "The complete terminal command for every create, update, or delete "
+            "call MUST be byte-for-byte ASCII."
+        )
+        self.assertIn(policy, template)
+        self.assertIn(policy, embedded)
+
+        for source_name, skill in (
+            ("template", template),
+            ("embedded", embedded),
+            ("operator guide", operator_guide),
+        ):
+            write_blocks = [
+                block
+                for block in self._fenced_code_blocks(skill)
+                if any(
+                    marker in block
+                    for marker in (
+                        '"confirmed"',
+                        "create-event-json",
+                        "update-event-json",
+                        "delete-event-json",
+                    )
+                )
+            ]
+            self.assertTrue(write_blocks, f"{source_name} has no write examples")
+            for block in write_blocks:
+                self.assertTrue(
+                    block.isascii(),
+                    f"{source_name} contains raw non-ASCII in write example: {block!r}",
+                )
 
 
 class MailDigestTests(unittest.TestCase):

@@ -327,7 +327,7 @@ API token 缺失或不匹配时，服务会拒绝所有请求，即使只监听 
 如果要让 Hermes 在用户确认后管理 Outlook 日程，需要在服务器配置中开启
 `api.allow_write_actions=true`。创建、修改、删除分别调用 `POST`、`PATCH`、`DELETE /calendar-events`；
 修改和删除使用 `/agenda` 返回的 `event_id`。三个写操作都要求请求体包含 `confirmed: true`，避免模型误触发。
-Hermes 通过 terminal 写入包含中文的日程时，skill 必须把 payload 序列化成 ASCII-only JSON（中文使用标准 `\uXXXX`），再交给 helper；不要用 `/approve always` 绕过 Unicode URL 安全告警。
+Hermes 通过 terminal 写入包含中文的日程时，skill 必须把 payload 序列化成 ASCII-only JSON（中文使用标准 `\uXXXX`），并在调用 terminal 前确认完整命令逐字节均为 ASCII；标题、地点、描述、URL 路径和全角标点都不能残留原始 Unicode。不要用 `/approve always` 绕过 Unicode URL 安全告警。更新 skill 后应重启 Hermes 并新开会话，避免旧会话继续使用已缓存的示例。
 Microsoft delegated scopes 必须包含 `Calendars.ReadWrite`，新增 scope 后需重新授权。
 
 更多配置见：

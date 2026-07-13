@@ -279,7 +279,7 @@ curl -X DELETE -H "Authorization: Bearer $OUTLOOK_AGENT_API_TOKEN" \
 ```
 
 PATCH 支持 `title`、`start_time`、`end_time`、`timezone`、`location` 和 `reminder_minutes`。修改和删除也支持 `"dry_run": true`。
-Hermes terminal 命令中的写入 payload 应使用 ASCII-only JSON；中文和其他 Unicode 字符用标准 `\uXXXX` 转义，API 解析后会恢复原文。不要把原始中文直接放进 Python/shell heredoc，也不要用 `/approve always` 绕过 Unicode URL 安全告警。
+Hermes terminal 命令中的写入 payload 应使用 ASCII-only JSON；中文和其他 Unicode 字符用标准 `\uXXXX` 转义，API 解析后会恢复原文。调用 terminal 前还要检查完整命令逐字节均为 ASCII，范围包括标题、地点、描述、URL 路径/查询参数和全角标点。不要把原始中文直接放进 Python/shell heredoc，也不要用 `/approve always` 绕过 Unicode URL 安全告警。更新 skill 后重启 Hermes，并在新会话中验证，避免旧会话沿用已加载的示例。
 
 日程查询走 Microsoft Graph Calendar，只读至少需要 Microsoft delegated scope `Calendars.Read`；新增、修改和删除必须使用 `Calendars.ReadWrite`，修改配置后重新运行 `auth-microsoft` 获取新 token。client credentials 模式还需要 Entra 应用的 `Calendars.ReadWrite` application permission 和管理员同意。如果要让 Hermes 每天固定推送当天日程，
 推荐使用 Hermes Cron 的 `--no-agent --script` 模式：脚本调用 `/agenda`，
