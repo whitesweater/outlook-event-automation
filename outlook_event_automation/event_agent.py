@@ -2148,6 +2148,18 @@ def hermes_webhook_url(config: dict[str, Any]) -> str:
     return (os.environ.get(env_name, "") or notify.get("hermes_webhook_url", "")).strip()
 
 
+def hermes_webhook_fallback_url(config: dict[str, Any]) -> str:
+    notify = notification_config(config)
+    env_name = notify.get(
+        "hermes_webhook_fallback_url_env",
+        "HERMES_WEBHOOK_FALLBACK_URL",
+    )
+    return (
+        os.environ.get(env_name, "")
+        or notify.get("hermes_webhook_fallback_url", "")
+    ).strip()
+
+
 def hermes_webhook_secret(config: dict[str, Any]) -> str:
     notify = notification_config(config)
     env_name = notify.get("hermes_webhook_secret_env", "HERMES_WEBHOOK_SECRET")
@@ -2225,7 +2237,33 @@ def send_notification(
                 timeout=int(notify.get("webhook_timeout_seconds", 30)),
             )
         elif selected == "hermes-webhook":
-            status, _ = send_hermes_webhook(config, envelope)
+            try:
+                status, _ = send_hermes_webhook(config, envelope)
+            except Exception as exc:
+                fallback_url = hermes_webhook_fallback_url(config)
+                if not fallback_url or not notification_retry_requires_new_request_id(exc):
+                    raise
+                fallback_attempts = max(
+                    1,
+                    int(
+                        notify.get(
+                            "hermes_webhook_fallback_max_attempts",
+                            1,
+                        )
+                    ),
+                )
+                print(
+                    "Primary Hermes delivery failed definitively; "
+                    "trying the configured fallback route.",
+                    file=sys.stderr,
+                )
+                status, _ = send_hermes_webhook(
+                    config,
+                    envelope,
+                    url_override=fallback_url,
+                    request_id_scope="fallback",
+                    attempts_override=fallback_attempts,
+                )
         else:
             raise AgentError(f"Unsupported notify target: {selected}")
     except Exception as exc:
@@ -2236,9 +2274,16 @@ def send_notification(
     return True
 
 
-def send_hermes_webhook(config: dict[str, Any], envelope: dict[str, Any]) -> tuple[int, str]:
+def send_hermes_webhook(
+    config: dict[str, Any],
+    envelope: dict[str, Any],
+    *,
+    url_override: str = "",
+    request_id_scope: str = "primary",
+    attempts_override: int | None = None,
+) -> tuple[int, str]:
     notify = notification_config(config)
-    url = hermes_webhook_url(config)
+    url = url_override.strip() or hermes_webhook_url(config)
     if not url:
         raise AgentError(
             "Hermes webhook URL is missing. Set HERMES_WEBHOOK_URL or "
@@ -2252,18 +2297,24 @@ def send_hermes_webhook(config: dict[str, Any], envelope: dict[str, Any]) -> tup
         )
     body = json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     signature = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
-    base_request_id = deterministic_uuid(
-        "|".join(
-            [
-                str(envelope.get("source", "")),
-                str(envelope.get("event_type", "")),
-                str(envelope.get("created_at", "")),
-                str(envelope.get("title", "")),
-            ]
-        )
-    )
+    request_id_parts = [
+        str(envelope.get("source", "")),
+        str(envelope.get("event_type", "")),
+        str(envelope.get("created_at", "")),
+        str(envelope.get("title", "")),
+    ]
+    if request_id_scope != "primary":
+        request_id_parts.append(request_id_scope)
+    base_request_id = deterministic_uuid("|".join(request_id_parts))
     request_id = base_request_id
-    attempts = max(1, int(notify.get("webhook_max_attempts", 3)))
+    attempts = max(
+        1,
+        int(
+            attempts_override
+            if attempts_override is not None
+            else notify.get("webhook_max_attempts", 3)
+        ),
+    )
     retry_seconds = max(0.0, float(notify.get("webhook_retry_seconds", 2)))
     for attempt in range(1, attempts + 1):
         headers = {

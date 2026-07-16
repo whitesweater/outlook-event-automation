@@ -45,6 +45,7 @@ MICROSOFT_USER_ID=replace-with-mailbox-upn
 NOTIFY_WEBHOOK_URL=
 NOTIFY_WEBHOOK_TOKEN=
 HERMES_WEBHOOK_URL=
+HERMES_WEBHOOK_FALLBACK_URL=
 HERMES_WEBHOOK_SECRET=
 OUTLOOK_AGENT_API_TOKEN=
 ```
@@ -161,10 +162,12 @@ python3 event_agent.py --config config.local.json run \
     "provider": "webhook",
     "notify_target": "hermes-webhook",
     "hermes_webhook_url_env": "HERMES_WEBHOOK_URL",
+    "hermes_webhook_fallback_url_env": "HERMES_WEBHOOK_FALLBACK_URL",
     "hermes_webhook_secret_env": "HERMES_WEBHOOK_SECRET",
     "webhook_timeout_seconds": 120,
-    "webhook_max_attempts": 2,
+    "webhook_max_attempts": 1,
     "webhook_retry_seconds": 300,
+    "hermes_webhook_fallback_max_attempts": 1,
     "new_event_alerts": true,
     "new_event_alert_statuses": ["created", "needs_review"],
     "daily_digest_hours": 24,
@@ -178,6 +181,7 @@ python3 event_agent.py --config config.local.json run \
 
 ```text
 HERMES_WEBHOOK_URL=https://your-hermes.example/webhooks/outlook-event-agent
+HERMES_WEBHOOK_FALLBACK_URL=https://your-hermes.example/webhooks/outlook-event-agent-qq
 HERMES_WEBHOOK_SECRET=replace-with-route-secret
 ```
 

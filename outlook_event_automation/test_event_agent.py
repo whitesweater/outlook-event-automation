@@ -115,6 +115,83 @@ class NotificationTests(unittest.TestCase):
             second["headers"]["X-Request-ID"],
         )
 
+    def test_notification_falls_back_after_definitive_hermes_delivery_failure(
+        self,
+    ) -> None:
+        config = {
+            "notifications": {
+                "enabled": True,
+                "notify_target": "hermes-webhook",
+                "hermes_webhook_fallback_url": "https://hermes.example/fallback",
+                "hermes_webhook_fallback_max_attempts": 1,
+            }
+        }
+
+        with (
+            mock.patch.object(
+                event_agent,
+                "send_hermes_webhook",
+                side_effect=[
+                    event_agent.AgentError("HTTP 502 from webhook"),
+                    (200, "ok"),
+                ],
+            ) as send,
+            mock.patch.object(event_agent, "mark_notification_success") as success,
+            mock.patch.object(event_agent, "mark_notification_failure") as failure,
+        ):
+            sent = event_agent.send_notification(
+                config,
+                event_type="new_event",
+                title="新活动已加入日历",
+                markdown="测试通知",
+                payload={},
+            )
+
+        self.assertTrue(sent)
+        self.assertEqual(2, send.call_count)
+        fallback_call = send.call_args_list[1]
+        self.assertEqual(
+            "https://hermes.example/fallback",
+            fallback_call.kwargs["url_override"],
+        )
+        self.assertEqual("fallback", fallback_call.kwargs["request_id_scope"])
+        self.assertEqual(1, fallback_call.kwargs["attempts_override"])
+        success.assert_called_once_with("new_event")
+        failure.assert_not_called()
+
+    def test_fallback_route_uses_a_distinct_request_id(self) -> None:
+        config = {
+            "notifications": {
+                "hermes_webhook_url": "https://hermes.example/webhook",
+                "hermes_webhook_secret": "test-secret",
+            }
+        }
+        envelope = event_agent.notification_envelope(
+            event_type="new_event",
+            title="新活动已加入日历",
+            markdown="测试通知",
+            severity="info",
+            payload={},
+        )
+
+        with mock.patch.object(
+            event_agent,
+            "http_post_json_bytes",
+            return_value=(200, "ok"),
+        ) as post:
+            event_agent.send_hermes_webhook(config, envelope)
+            event_agent.send_hermes_webhook(
+                config,
+                envelope,
+                url_override="https://hermes.example/fallback",
+                request_id_scope="fallback",
+                attempts_override=1,
+            )
+
+        primary = post.call_args_list[0].kwargs["headers"]["X-Request-ID"]
+        fallback = post.call_args_list[1].kwargs["headers"]["X-Request-ID"]
+        self.assertNotEqual(primary, fallback)
+
     def test_hermes_webhook_does_not_retry_unknown_timeout_result(self) -> None:
         config = {
             "notifications": {

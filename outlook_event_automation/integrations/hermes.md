@@ -69,7 +69,12 @@ HERMES_GROUP="$(id -gn "$HERMES_USER")"
     "provider": "webhook",
     "notify_target": "hermes-webhook",
     "hermes_webhook_url_env": "HERMES_WEBHOOK_URL",
+    "hermes_webhook_fallback_url_env": "HERMES_WEBHOOK_FALLBACK_URL",
     "hermes_webhook_secret_env": "HERMES_WEBHOOK_SECRET",
+    "webhook_timeout_seconds": 120,
+    "webhook_max_attempts": 1,
+    "webhook_retry_seconds": 300,
+    "hermes_webhook_fallback_max_attempts": 1,
     "new_event_alerts": true,
     "new_event_alert_statuses": ["created", "needs_review"],
     "daily_digest_hours": 24,
@@ -93,6 +98,7 @@ OPENAI_API_KEY=replace-with-openai-compatible-api-key
 MICROSOFT_CLIENT_SECRET=replace-with-client-secret
 MICROSOFT_USER_ID=replace-with-mailbox-upn
 HERMES_WEBHOOK_URL=http://127.0.0.1:18644/webhooks/outlook-event-agent
+HERMES_WEBHOOK_FALLBACK_URL=http://127.0.0.1:18644/webhooks/outlook-event-agent-qq
 HERMES_WEBHOOK_SECRET=replace-with-route-secret
 OUTLOOK_AGENT_API_TOKEN=replace-with-long-random-token
 ```
@@ -213,11 +219,25 @@ platforms:
           prompt: "{markdown}"
           deliver: weixin
           deliver_only: true
+        outlook-event-agent-qq:
+          events:
+            - new_event
+            - event_needs_review
+            - daily_digest
+            - fault
+            - health_report
+          secret: replace-with-route-secret
+          prompt: "{markdown}"
+          deliver: qqbot
+          deliver_only: true
 ```
 
 说明：
 
 - `secret` 要和本项目 `.env` 的 `HERMES_WEBHOOK_SECRET` 一致。
+- 主 route 明确返回 HTTP 502 时，本项目会调用
+  `HERMES_WEBHOOK_FALLBACK_URL`；备用 route 必须使用相同 secret，但应投递到不同平台，并通过独立
+  route 名获得不同的 delivery ID。
 - `prompt` 必须使用 `{markdown}` 或 `{text}`。不要用 `{__raw__}`，否则微信/QQ 会收到完整 JSON envelope，中文字段也可能显示成 `\u53d1\u73b0...` 这类 Unicode 转义。
 - webhook route 的 `deliver` 只填平台名，例如 `weixin`、`qqbot`、`feishu` 或 `log`。`qqbot:<chat_id>` 这种精确目标格式适用于 `hermes send` 和 `hermes cron`，不适用于 webhook route。
 - `deliver_only: true` 表示不调用模型，直接把 `prompt` 投递到 IM。

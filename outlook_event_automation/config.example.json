@@ -98,10 +98,12 @@
     "webhook_url_env": "NOTIFY_WEBHOOK_URL",
     "webhook_token_env": "NOTIFY_WEBHOOK_TOKEN",
     "hermes_webhook_url_env": "HERMES_WEBHOOK_URL",
+    "hermes_webhook_fallback_url_env": "HERMES_WEBHOOK_FALLBACK_URL",
     "hermes_webhook_secret_env": "HERMES_WEBHOOK_SECRET",
     "webhook_timeout_seconds": 120,
-    "webhook_max_attempts": 2,
+    "webhook_max_attempts": 1,
     "webhook_retry_seconds": 300,
+    "hermes_webhook_fallback_max_attempts": 1,
     "new_event_alerts": true,
     "new_event_alert_statuses": [
       "created",
