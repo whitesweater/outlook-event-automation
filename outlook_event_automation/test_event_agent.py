@@ -78,6 +78,42 @@ class NotificationTests(unittest.TestCase):
             first["headers"]["X-Request-ID"],
             second["headers"]["X-Request-ID"],
         )
+        self.assertEqual(300, first["timeout"])
+        self.assertEqual(300, second["timeout"])
+
+    def test_hermes_webhook_rotates_request_id_after_definitive_http_502(self) -> None:
+        config = {
+            "notifications": {
+                "hermes_webhook_url": "https://hermes.example/webhook",
+                "hermes_webhook_secret": "test-secret",
+                "webhook_max_attempts": 2,
+                "webhook_retry_seconds": 0,
+            }
+        }
+        envelope = event_agent.notification_envelope(
+            event_type="new_event",
+            title="新活动已加入日历",
+            markdown="测试通知",
+            severity="info",
+            payload={"event": {"title": "测试活动"}},
+        )
+
+        with mock.patch.object(
+            event_agent,
+            "http_post_json_bytes",
+            side_effect=[event_agent.AgentError("HTTP 502 from webhook"), (200, "ok")],
+        ) as post:
+            status, response = event_agent.send_hermes_webhook(config, envelope)
+
+        self.assertEqual((200, "ok"), (status, response))
+        self.assertEqual(2, post.call_count)
+        first = post.call_args_list[0].kwargs
+        second = post.call_args_list[1].kwargs
+        self.assertEqual(first["body"], second["body"])
+        self.assertNotEqual(
+            first["headers"]["X-Request-ID"],
+            second["headers"]["X-Request-ID"],
+        )
 
     def test_hermes_webhook_does_not_retry_unknown_timeout_result(self) -> None:
         config = {

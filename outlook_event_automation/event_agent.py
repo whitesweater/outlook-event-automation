@@ -2252,7 +2252,7 @@ def send_hermes_webhook(config: dict[str, Any], envelope: dict[str, Any]) -> tup
         )
     body = json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     signature = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
-    request_id = deterministic_uuid(
+    base_request_id = deterministic_uuid(
         "|".join(
             [
                 str(envelope.get("source", "")),
@@ -2262,23 +2262,28 @@ def send_hermes_webhook(config: dict[str, Any], envelope: dict[str, Any]) -> tup
             ]
         )
     )
-    headers = {
-        "X-Webhook-Signature": signature,
-        "X-Request-ID": request_id,
-    }
+    request_id = base_request_id
     attempts = max(1, int(notify.get("webhook_max_attempts", 3)))
     retry_seconds = max(0.0, float(notify.get("webhook_retry_seconds", 2)))
     for attempt in range(1, attempts + 1):
+        headers = {
+            "X-Webhook-Signature": signature,
+            "X-Request-ID": request_id,
+        }
         try:
             return http_post_json_bytes(
                 url,
                 body=body,
                 headers=headers,
-                timeout=int(notify.get("webhook_timeout_seconds", 30)),
+                timeout=int(notify.get("webhook_timeout_seconds", 300)),
             )
         except Exception as exc:
             if attempt >= attempts or not is_retryable_notification_error(exc):
                 raise
+            if notification_retry_requires_new_request_id(exc):
+                request_id = deterministic_uuid(
+                    f"{base_request_id}|retry-attempt={attempt + 1}"
+                )
             print(
                 "Hermes webhook failed on attempt "
                 f"{attempt}/{attempts}; retrying in {retry_seconds:.1f}s: {exc}",
@@ -2303,6 +2308,11 @@ def is_retryable_notification_error(error: Exception) -> bool:
     return any(fragment in message for fragment in retryable_fragments) or bool(
         re.search(r"\bhttp 5\d\d\b", message)
     )
+
+
+def notification_retry_requires_new_request_id(error: Exception) -> bool:
+    """Retry a definitive Hermes target-delivery failure as a new delivery."""
+    return bool(re.search(r"\bhttp 502\b", str(error).lower()))
 
 
 def strip_markdown(value: str) -> str:

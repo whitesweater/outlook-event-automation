@@ -99,9 +99,9 @@
     "webhook_token_env": "NOTIFY_WEBHOOK_TOKEN",
     "hermes_webhook_url_env": "HERMES_WEBHOOK_URL",
     "hermes_webhook_secret_env": "HERMES_WEBHOOK_SECRET",
-    "webhook_timeout_seconds": 30,
+    "webhook_timeout_seconds": 300,
     "webhook_max_attempts": 3,
-    "webhook_retry_seconds": 2,
+    "webhook_retry_seconds": 60,
     "new_event_alerts": true,
     "new_event_alert_statuses": [
       "created",

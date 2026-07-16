@@ -238,11 +238,15 @@ platforms:
 - `X-Webhook-Signature`: `HMAC-SHA256(secret, raw_body)` 的 hex digest
 - `X-Request-ID`: 提供给 Hermes 做幂等去重；部署后仍需验证 route 是否实际按该值去重
 
-本服务对明确的网络连接错误、408、429 和 5xx 做有限重试，并在每次尝试中复用同一份 body 和
-`X-Request-ID`。默认最多尝试 3 次、间隔 2 秒，可通过 `notifications.webhook_max_attempts` 和
-`notifications.webhook_retry_seconds` 调整；401/403 等非瞬时错误不会重试。读取 timeout 的投递结果未知：
-Hermes 可能仍在执行下游重试，所以发送端不会再次提交同一请求或把重复请求的 200 当作投递成功。上线时仍应
-以一次受控测试确认 route 的实际响应时间和 `X-Request-ID` 去重行为。
+本服务对明确的网络连接错误、408、429 和 5xx 做有限重试。连接中断等结果不确定的错误复用同一份
+body 和 `X-Request-ID`，让 Hermes 幂等去重；Hermes direct-deliver 明确返回 HTTP 502 时，说明目标平台
+拒绝了本次投递，而该 delivery ID 已被 Hermes 记录，因此下一次尝试必须使用新的 `X-Request-ID`，否则会被
+当成重复请求返回 200，形成假成功。
+
+微信适配器可能在限流后进行约 3 分钟的内部退避，因此默认 webhook timeout 为 300 秒，最多尝试 3 次、
+重试间隔 60 秒，可通过 `notifications.webhook_timeout_seconds`、`notifications.webhook_max_attempts`
+和 `notifications.webhook_retry_seconds` 调整。401/403 等非瞬时错误不会重试。读取 timeout 的投递结果
+仍然未知，发送端不会盲目重试；上线时应通过受控通知确认实际响应时间和最终投递结果。
 
 验证本项目发 webhook：
 
