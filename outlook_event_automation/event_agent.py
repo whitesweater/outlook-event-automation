@@ -2275,7 +2275,7 @@ def send_hermes_webhook(config: dict[str, Any], envelope: dict[str, Any]) -> tup
                 url,
                 body=body,
                 headers=headers,
-                timeout=int(notify.get("webhook_timeout_seconds", 300)),
+                timeout=int(notify.get("webhook_timeout_seconds", 120)),
             )
         except Exception as exc:
             if attempt >= attempts or not is_retryable_notification_error(exc):

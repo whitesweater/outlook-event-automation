@@ -78,8 +78,8 @@ class NotificationTests(unittest.TestCase):
             first["headers"]["X-Request-ID"],
             second["headers"]["X-Request-ID"],
         )
-        self.assertEqual(300, first["timeout"])
-        self.assertEqual(300, second["timeout"])
+        self.assertEqual(120, first["timeout"])
+        self.assertEqual(120, second["timeout"])
 
     def test_hermes_webhook_rotates_request_id_after_definitive_http_502(self) -> None:
         config = {

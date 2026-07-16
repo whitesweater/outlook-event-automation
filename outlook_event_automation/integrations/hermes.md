@@ -243,10 +243,12 @@ body 和 `X-Request-ID`，让 Hermes 幂等去重；Hermes direct-deliver 明确
 拒绝了本次投递，而该 delivery ID 已被 Hermes 记录，因此下一次尝试必须使用新的 `X-Request-ID`，否则会被
 当成重复请求返回 200，形成假成功。
 
-微信适配器可能在限流后进行约 3 分钟的内部退避，因此默认 webhook timeout 为 300 秒，最多尝试 3 次、
-重试间隔 60 秒，可通过 `notifications.webhook_timeout_seconds`、`notifications.webhook_max_attempts`
-和 `notifications.webhook_retry_seconds` 调整。401/403 等非瞬时错误不会重试。读取 timeout 的投递结果
-仍然未知，发送端不会盲目重试；上线时应通过受控通知确认实际响应时间和最终投递结果。
+建议把微信适配器限制为一次内部重试，并在两次限流后打开 5 分钟熔断；对应的 webhook timeout 为
+120 秒、最多尝试 2 次、重试间隔 300 秒。这样首轮能拿到明确的 502，下一轮会在微信冷却后使用新的
+delivery ID，而不是在限流窗口内持续轰炸接口。可通过 `notifications.webhook_timeout_seconds`、
+`notifications.webhook_max_attempts` 和 `notifications.webhook_retry_seconds` 调整。401/403 等非瞬时
+错误不会重试。读取 timeout 的投递结果仍然未知，发送端不会盲目重试；上线时应通过受控通知确认实际响应时间
+和最终投递结果。
 
 验证本项目发 webhook：
 
@@ -571,11 +573,11 @@ HERMES_HOME=/opt/hermes-agent/home \
 platforms:
   weixin:
     extra:
-      send_chunk_retries: 6
+      send_chunk_retries: 1
       send_chunk_retry_delay_seconds: 12
-      rate_limit_circuit_threshold: 10
+      rate_limit_circuit_threshold: 2
       rate_limit_circuit_window_seconds: 60
-      rate_limit_circuit_open_seconds: 30
+      rate_limit_circuit_open_seconds: 300
 ```
 
 更新后重启 Hermes：
